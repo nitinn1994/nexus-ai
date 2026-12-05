@@ -33,6 +33,7 @@ class OpenAISettings(_EnvSettings):
     api_key: SecretStr | None = None
     model: str | None = None
     embedding_model: str | None = None
+    embedding_dimensions: int | None = Field(default=None, gt=0)
     base_url: str | None = None  # only for OpenAI-compatible gateways/proxies
     organization: str | None = None
 
@@ -132,6 +133,11 @@ class Settings(_EnvSettings):
     embedding_provider: ProviderName | None = None
 
     request_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
+    provider_max_attempts: int = Field(default=3, ge=1, le=10)
+    # JSON: {"<provider>": {"<model glob>": {"add": [...], "remove": [...]}}}, applied in order.
+    model_capability_overrides: dict[ProviderName, dict[str, dict[str, list[str]]]] = Field(
+        default_factory=dict
+    )
 
     database_url: SecretStr | None = None
     qdrant_url: str | None = None

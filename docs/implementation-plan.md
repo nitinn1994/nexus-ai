@@ -1,6 +1,6 @@
 # NexusAI — Implementation Plan
 
-Status: **Approved; Phase 1 complete.** Last updated 2026-12-05.
+Status: **Approved; Phases 1–2 complete.** Last updated 2026-12-05.
 
 ## 1. Repository assessment
 
@@ -35,7 +35,7 @@ Runtime (all versions current on PyPI as of 2026-12-05; pinned with lower bounds
 | Observability | `langfuse` | Optional, no-op without keys. |
 | Rate limit | `redis` | Optional. |
 
-Dev: `pytest`, `pytest-asyncio`, `respx` (mocks OpenAI/Azure HTTP, since the SDK uses httpx),
+Dev: `pytest`, `pytest-asyncio`, `httpx2.MockTransport` (mocks OpenAI/Azure HTTP; see Phase 2 log),
 `botocore.stub.Stubber` (built into botocore, so no `moto`), `ruff`, `mypy`.
 
 **Not adding:** LangChain provider packages, `aioboto3`, `sse-starlette`, `moto`, a separate
@@ -49,7 +49,7 @@ one commit, and **a stop for your approval**.
 | # | Phase | Delivers | Done when |
 |---|---|---|---|
 | 1 ✅ | **Foundation** | `pyproject.toml` (uv), `app/main.py`, settings, error envelope, structlog, `/health`, Dockerfile, docker-compose (Postgres, Qdrant, Redis), CI (ruff + mypy + pytest), `.env.example` | App boots; `/health` 200; CI config valid; unit tests pass |
-| 2 | **Provider core + OpenAI** | `base.py` (ports, domain model), `capabilities.py`, `registry.py`, error translation, retry/timeout policy, OpenAI adapter: generate, stream, structured, tools, embeddings | Mocked (`respx`) tests for request building, normalization, streaming, error mapping |
+| 2 ✅ | **Provider core + OpenAI** | `base.py` (ports, domain model), `capabilities.py`, `registry.py`, error translation, retry/timeout policy, OpenAI adapter: generate, stream, structured, tools, embeddings | Mocked (`httpx2.MockTransport`) tests for request building, normalization, streaming, error mapping |
 | 3 | **Bedrock** | Converse / ConverseStream, tool config, `outputConfig` structured output, Guardrails option, Titan/Cohere embeddings via `invoke_model`, thread bridge | `Stubber` tests incl. stream events and `ThrottlingException` → 429 |
 | 4 | **Vertex AI** | google-genai adapter, ADC, streaming, function declarations (auto-calling off), JSON schema output, image input, `embed_content` | Mocked-client tests |
 | 5 | **Azure** | `AzureOpenAIProvider` (Entra or key), `FoundryProjectService` (list deployments/connections) | `respx` tests; Foundry client mocked |
@@ -92,3 +92,11 @@ created), fine-tuning, audio input beyond capability flags.
 - **Not verified:** `docker build` / `docker compose up`. No Docker daemon was running on the dev machine. The CI `docker` job builds the image on each push.
 - Changed from plan: the Langfuse compose profile moved to Phase 11. Self-hosted Langfuse (v3+) needs ClickHouse, object storage and a worker, which is too heavy for the default stack; Langfuse Cloud or its own compose file is the likely route.
 - Deviation note: unhandled exceptions are handled in the request middleware rather than a FastAPI `Exception` handler, so 500 responses still carry the request id.
+
+### Phase 2: Provider core + OpenAI (2026-12-05)
+- Done: neutral domain model (`app/providers/types.py`), ports and the shared adapter base (`base.py`), capabilities with per-model glob overrides (`capabilities.py`, `MODEL_CAPABILITY_OVERRIDES`), timeout/retry/error translation (`resilience.py`), lazy provider registry wired into app startup/shutdown (`registry.py`), OpenAI adapter (`providers/openai/`: Responses API generate/stream/parse, function tools, embeddings), ChatProvider contract suite + OpenAI harness, opt-in live tests.
+- Verified: 75 tests pass (12 contract, 23 OpenAI adapter, 21 core provider, 19 Phase 1); ruff and strict mypy clean.
+- **Not verified:** real OpenAI calls. `tests/live/test_openai_live.py` exists, but no API key was available. Run: `NEXUS_LIVE_TESTS=1 uv run pytest -m live`.
+- Discovery: `openai` 3.x uses **`httpx2`**, not `httpx`, so `respx` cannot mock it. The tests inject `httpx2.MockTransport` through the SDK's public `http_client` parameter instead. `respx` was removed (one dependency fewer).
+- Decisions: Responses API only (ADR-0008). Tool schemas are sent `strict: false` because the app validates arguments itself (Phase 8). Structured output uses `responses.parse` (strict JSON schema). Structured generation rejects tools (run the tool loop first). Only *opening* a stream is retried; a failure mid-stream is final. `insufficient_quota` 429s map to a non-retryable `provider_quota_exceeded`, unlike transient rate limits.
+- Bug caught by tests and fixed: errors raised by adapter mapping code (e.g. a mid-stream `error` event) were missing the provider name.

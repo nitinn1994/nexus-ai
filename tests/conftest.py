@@ -14,6 +14,8 @@ from app.main import create_app
 # .env can never leak into results.
 _ENV_PREFIXES = ("OPENAI_", "AWS_", "GOOGLE_CLOUD_", "VERTEX_", "AZURE_", "AI_", "APP_", "LOG_")
 _ENV_NAMES = {
+    "MODEL_CAPABILITY_OVERRIDES",
+    "PROVIDER_MAX_ATTEMPTS",
     "ENABLED_PROVIDERS",
     "EMBEDDING_PROVIDER",
     "REQUEST_TIMEOUT_SECONDS",
@@ -34,7 +36,9 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 
 @pytest.fixture(autouse=True)
-def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def clean_env(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    if request.node.get_closest_marker("live"):
+        return  # live tests deliberately read real credentials from the environment
     for key in list(os.environ):
         if key.startswith(_ENV_PREFIXES) or key in _ENV_NAMES:
             monkeypatch.delenv(key)

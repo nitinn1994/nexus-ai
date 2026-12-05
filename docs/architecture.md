@@ -1,6 +1,6 @@
 # NexusAI — Architecture
 
-Status: **Proposed** (planning stage, no application code yet). Last updated 2026-12-05.
+Status: **Accepted.** Foundation and provider core implemented (Phases 1–2). Last updated 2026-12-05.
 
 ## 1. Goal
 
@@ -56,7 +56,11 @@ class Usage:            input_tokens, output_tokens, total_tokens, cached_tokens
 ```
 
 Each adapter converts these to and from its SDK format. That conversion is the main thing the
-mocked SDK tests check.
+mocked SDK tests check. Implemented in `app/providers/types.py`. A few details: a `ToolCallPart`
+keeps `raw_arguments` when the model emits arguments that are not a JSON object, so the tool loop
+can report it back. A `ToolResultPart` carries the tool `name` because Vertex requires it. Stream
+errors are *raised* from the iterator, not yielded as events. Tool calls are streamed as a single
+complete `ToolCallEvent`, never as argument fragments.
 
 ## 4. Provider port
 
@@ -73,6 +77,11 @@ class EmbeddingProvider(Protocol):
     dimension(model) -> int
     async def embed(self, texts: list[str], *, task: Literal["document","query"]) -> list[list[float]]: ...
 ```
+
+All adapters subclass `BaseChatProvider` / `BaseEmbeddingProvider` (`app/providers/base.py`).
+The base class resolves the model, checks capabilities *before* any SDK call, and wraps every call
+in the shared timeout + retry + error-translation policy (`app/providers/resilience.py`). Adapters
+implement only `_generate`, `_generate_structured`, `_open_stream`, `_embed` and `_translate_error`.
 
 `CapabilitySet` flags: `streaming, tool_calling, structured_output, image_input, audio_input,
 embeddings, native_rag, builtin_tools`. A capability depends on **provider and model**: on Bedrock
@@ -96,6 +105,10 @@ Notes:
 - **boto3 is synchronous.** Bedrock calls run through `asyncio.to_thread`. The `converse_stream`
   event iterator is read in a worker thread and bridged to an async iterator through a queue.
   That avoids an extra `aioboto3` dependency (ADR-0006).
+- **openai 3.x uses `httpx2`** (a fork of `httpx`) as its HTTP client. Tests mock it with
+  `httpx2.MockTransport`; `respx` does not work with it.
+- **The OpenAI adapter uses only the Responses API** (ADR-0008). Chat Completions is reserved for a
+  future adapter for OpenAI-compatible third-party servers.
 - **google-genai runs function calls automatically** when given Python callables. We pass only
   declarations and disable automatic calling, so the application executes every tool itself
   (ADR-0003).

@@ -1,0 +1,148 @@
+"""Per-provider harnesses for the ChatProvider contract suite.
+
+Every adapter must pass tests/contract/test_chat_contract.py. A harness knows how to build
+the adapter against a mocked SDK and how to queue provider-native responses.
+New providers (Bedrock, Vertex, Azure) add a harness here and to HARNESSES.
+"""
+
+from __future__ import annotations
+
+import json
+from abc import ABC, abstractmethod
+from typing import Any
+
+from openai import AsyncOpenAI
+
+from app.core.config import ProviderName
+from app.providers.base import BaseChatProvider
+from app.providers.capabilities import Capability, CapabilityResolver
+from app.providers.openai.provider import BASELINE_CAPABILITIES, OpenAIChatProvider
+from app.providers.resilience import RetryPolicy
+from tests.fakes import openai_server as oa
+
+
+def fast_retry(max_attempts: int) -> RetryPolicy:
+    return RetryPolicy(
+        max_attempts=max_attempts, initial_backoff=0, max_backoff=0, timeout_seconds=5
+    )
+
+
+class ProviderHarness(ABC):
+    name: ProviderName
+
+    @abstractmethod
+    def make(
+        self, *, remove: frozenset[Capability] = frozenset(), max_attempts: int = 1
+    ) -> BaseChatProvider: ...
+
+    @property
+    @abstractmethod
+    def request_count(self) -> int: ...
+
+    @abstractmethod
+    def add_text(self, text: str, *, input_tokens: int, output_tokens: int) -> None: ...
+    @abstractmethod
+    def add_tool_call(self, call_id: str, name: str, args: dict[str, Any]) -> None: ...
+    @abstractmethod
+    def add_stream_text(self, chunks: list[str]) -> None: ...
+    @abstractmethod
+    def add_stream_tool_call(self, call_id: str, name: str, args: dict[str, Any]) -> None: ...
+    @abstractmethod
+    def add_structured(self, json_text: str) -> None: ...
+    @abstractmethod
+    def add_auth_error(self) -> None: ...
+    @abstractmethod
+    def add_rate_limit(self) -> None: ...
+
+    @abstractmethod
+    def last_request_tool_exchange(self) -> tuple[str, str, str]:
+        """(tool call id sent back, tool name, tool result content) from the last request."""
+
+
+class OpenAIHarness(ProviderHarness):
+    name = ProviderName.OPENAI
+
+    def __init__(self) -> None:
+        self.server = oa.FakeOpenAI()
+
+    def make(
+        self, *, remove: frozenset[Capability] = frozenset(), max_attempts: int = 1
+    ) -> BaseChatProvider:
+        client = AsyncOpenAI(
+            api_key="sk-test", max_retries=0, http_client=self.server.http_client()
+        )
+        resolver = CapabilityResolver(self.name, BASELINE_CAPABILITIES - remove, {})
+        return OpenAIChatProvider(
+            client, default_model="gpt-test", capabilities=resolver, retry=fast_retry(max_attempts)
+        )
+
+    @property
+    def request_count(self) -> int:
+        return len(self.server.requests)
+
+    def add_text(self, text: str, *, input_tokens: int, output_tokens: int) -> None:
+        self.server.add(
+            oa.response_body([oa.text_item(text)], usage_=oa.usage(input_tokens, output_tokens))
+        )
+
+    def add_tool_call(self, call_id: str, name: str, args: dict[str, Any]) -> None:
+        self.server.add(oa.response_body([oa.call_item(call_id, name, json.dumps(args))]))
+
+    def add_stream_text(self, chunks: list[str]) -> None:
+        events: list[dict[str, Any]] = [
+            {"type": "response.created", "response": oa.response_body([], status="in_progress")}
+        ]
+        events += [
+            {
+                "type": "response.output_text.delta",
+                "item_id": "msg_1",
+                "output_index": 0,
+                "content_index": 0,
+                "delta": c,
+                "logprobs": [],
+            }
+            for c in chunks
+        ]
+        events.append(
+            {
+                "type": "response.completed",
+                "response": oa.response_body([oa.text_item("".join(chunks))]),
+            }
+        )
+        self.server.add(oa.sse(events))
+
+    def add_stream_tool_call(self, call_id: str, name: str, args: dict[str, Any]) -> None:
+        item = oa.call_item(call_id, name, json.dumps(args))
+        self.server.add(
+            oa.sse(
+                [
+                    {
+                        "type": "response.function_call_arguments.delta",
+                        "item_id": item["id"],
+                        "output_index": 0,
+                        "delta": item["arguments"],
+                    },
+                    {"type": "response.output_item.done", "output_index": 0, "item": item},
+                    {"type": "response.completed", "response": oa.response_body([item])},
+                ]
+            )
+        )
+
+    def add_structured(self, json_text: str) -> None:
+        self.server.add(oa.response_body([oa.text_item(json_text)]))
+
+    def add_auth_error(self) -> None:
+        self.server.add(oa.error(401, "invalid_api_key", "Incorrect API key provided: sk-te**"))
+
+    def add_rate_limit(self) -> None:
+        self.server.add(oa.error(429, "rate_limit_exceeded", **{"retry-after-ms": "1"}))
+
+    def last_request_tool_exchange(self) -> tuple[str, str, str]:
+        items = self.server.bodies[-1]["input"]
+        call = next(i for i in items if i.get("type") == "function_call")
+        output = next(i for i in items if i.get("type") == "function_call_output")
+        assert output["call_id"] == call["call_id"]
+        return call["call_id"], call["name"], output["output"]
+
+
+HARNESSES: list[type[ProviderHarness]] = [OpenAIHarness]

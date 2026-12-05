@@ -18,7 +18,20 @@ NEXUS_LIVE_TESTS=1 uv run pytest -m live   # opt-in; also needs provider credent
 
 `tests/conftest.py` clears every application environment variable before each test, and tests build settings with `load_settings(env_file=None)`. Your shell and `.env` never affect results. The live tests are skipped unless `NEXUS_LIVE_TESTS=1`.
 
-## What is covered today (Phase 1)
+## Mocking provider SDKs
+
+- **OpenAI / Azure OpenAI:** `tests/fakes/openai_server.py` is an in-process fake HTTP API injected via the SDK's `http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(...))`. It records requests, so tests assert on the exact JSON sent, and replays realistic Responses payloads including SSE streams. (`openai` 3.x uses `httpx2`, so `respx` does not apply.)
+
+## Contract suite
+
+`tests/contract/test_chat_contract.py` is the behaviour every `ChatProvider` must satisfy: text and usage normalization, the tool-call round trip, streaming order, streamed tool calls, structured output, unsupported capability failing *before* any SDK call, auth errors not retried, rate limits retried, then given up. Each provider adds a harness in `tests/contract/harness.py`.
+
+## What is covered today
 
 - Configuration: only enabled providers are validated; missing values are named; `AI_MODEL` scoping; secrets never in repr or errors.
 - API foundation: `/health`, request-id generation and echo (unsafe ids rejected), error envelope for app errors, 404, validation errors and unhandled errors (no internal details leaked), `Retry-After` on provider rate limits.
+
+Phase 2 adds:
+- Provider core: domain-model validation, capability resolution and overrides, retry/timeout/error translation, the registry (lazy imports, disabled/unknown providers, startup failure for unimplemented ones).
+- OpenAI adapter: exact wire format (roles, images, tool history, tool choice, `store: false`, strict JSON schema for structured output), cached tokens, length/refusal/failed/incomplete responses, malformed tool arguments, stream error events and truncated streams, every HTTP error class, `Retry-After` parsing, quota vs rate limit, embeddings batching and order.
+- Live (opt-in): `tests/live/test_openai_live.py` covers generate, stream, structured, tool call and embeddings against the real API.

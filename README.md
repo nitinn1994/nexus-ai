@@ -2,7 +2,7 @@
 
 A multi-cloud generative AI backend (FastAPI). It runs the same chat, structured output, tool calling, RAG and agent features on **OpenAI, Amazon Bedrock, Google Vertex AI and Azure AI**, with the provider chosen by configuration.
 
-**Status:** Phase 1 (foundation) complete: configuration, error handling, logging, `/health`, Docker, CI. AI provider adapters arrive in Phase 2+. See the [implementation plan](docs/implementation-plan.md).
+**Status:** Phases 1–2 complete: foundation, provider core (interfaces, capabilities, retries, registry) and the OpenAI adapter. Bedrock, Vertex AI and Azure adapters come next. See the [implementation plan](docs/implementation-plan.md).
 
 ## Quick start (local)
 

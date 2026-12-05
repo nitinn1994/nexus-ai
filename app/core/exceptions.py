@@ -48,6 +48,13 @@ class CapabilityNotSupportedError(AppError):
     code = "capability_not_supported"
 
 
+class ContentRefusedError(AppError):
+    """The model or the provider's safety layer declined to produce the requested content."""
+
+    status_code = 422
+    code = "content_refused"
+
+
 class ConfigurationError(AppError):
     status_code = 500
     code = "configuration_error"
@@ -60,6 +67,12 @@ class ProviderError(AppError):
     status_code = 502
     code = "provider_error"
     retryable: ClassVar[bool] = False
+
+
+class ModelOutputError(ProviderError):
+    """The model answered, but not in the required form (e.g. invalid structured output)."""
+
+    code = "invalid_model_output"
 
 
 class ProviderAuthError(ProviderError):
@@ -82,6 +95,13 @@ class ProviderRateLimitError(ProviderError):
     def __init__(self, message: str, *, retry_after: float | None = None, **kw: Any) -> None:
         super().__init__(message, **kw)
         self.retry_after = retry_after
+
+
+class ProviderQuotaExceededError(ProviderError):
+    """Account quota/billing limit reached. Not retryable, unlike a transient rate limit."""
+
+    status_code = 429
+    code = "provider_quota_exceeded"
 
 
 class ProviderTimeoutError(ProviderError):

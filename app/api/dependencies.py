@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 
 from app.core.config import Settings
+from app.providers.registry import ProviderRegistry
 
 
 def get_settings(request: Request) -> Settings:
@@ -15,3 +16,11 @@ def get_settings(request: Request) -> Settings:
 
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
+
+
+def get_registry(request: Request) -> ProviderRegistry:
+    registry: ProviderRegistry = request.app.state.registry
+    return registry
+
+
+RegistryDep = Annotated[ProviderRegistry, Depends(get_registry)]
