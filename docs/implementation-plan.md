@@ -1,6 +1,6 @@
 # NexusAI — Implementation Plan
 
-Status: **Draft for approval**. Last updated 2026-12-05.
+Status: **Approved; Phase 1 complete.** Last updated 2026-12-05.
 
 ## 1. Repository assessment
 
@@ -48,7 +48,7 @@ one commit, and **a stop for your approval**.
 
 | # | Phase | Delivers | Done when |
 |---|---|---|---|
-| 1 | **Foundation** | `pyproject.toml` (uv), `app/main.py`, settings, error envelope, structlog, `/health`, Dockerfile, docker-compose (Postgres, Qdrant, Redis, optional Langfuse profile), CI (ruff + mypy + pytest), `.env.example` | App boots; `/health` 200; CI config valid; unit tests pass |
+| 1 ✅ | **Foundation** | `pyproject.toml` (uv), `app/main.py`, settings, error envelope, structlog, `/health`, Dockerfile, docker-compose (Postgres, Qdrant, Redis), CI (ruff + mypy + pytest), `.env.example` | App boots; `/health` 200; CI config valid; unit tests pass |
 | 2 | **Provider core + OpenAI** | `base.py` (ports, domain model), `capabilities.py`, `registry.py`, error translation, retry/timeout policy, OpenAI adapter: generate, stream, structured, tools, embeddings | Mocked (`respx`) tests for request building, normalization, streaming, error mapping |
 | 3 | **Bedrock** | Converse / ConverseStream, tool config, `outputConfig` structured output, Guardrails option, Titan/Cohere embeddings via `invoke_model`, thread bridge | `Stubber` tests incl. stream events and `ThrottlingException` → 429 |
 | 4 | **Vertex AI** | google-genai adapter, ADC, streaming, function declarations (auto-calling off), JSON schema output, image input, `embed_content` | Mocked-client tests |
@@ -83,3 +83,12 @@ you can run yourself.
 
 Frontend UI, multi-tenant auth/RBAC, deploying cloud infrastructure (no billable resources will be
 created), fine-tuning, audio input beyond capability flags.
+
+## 7. Phase log
+
+### Phase 1: Foundation (2026-12-05)
+- Done: config (ADR-0007), error hierarchy + envelope, structlog JSON logging, pure-ASGI request-id/access-log middleware (safe for SSE), `/health`, Dockerfile (multi-stage, non-root, healthcheck), docker-compose, GitHub Actions CI, `.env.example`, README, `docs/testing.md`.
+- Verified: 19 tests pass; ruff and mypy (strict) clean; `docker compose config` valid; real uvicorn process serves `/health` and the 404 envelope with JSON logs.
+- **Not verified:** `docker build` / `docker compose up`. No Docker daemon was running on the dev machine. The CI `docker` job builds the image on each push.
+- Changed from plan: the Langfuse compose profile moved to Phase 11. Self-hosted Langfuse (v3+) needs ClickHouse, object storage and a worker, which is too heavy for the default stack; Langfuse Cloud or its own compose file is the likely route.
+- Deviation note: unhandled exceptions are handled in the request middleware rather than a FastAPI `Exception` handler, so 500 responses still carry the request id.

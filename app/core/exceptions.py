@@ -1,0 +1,96 @@
+"""Application error hierarchy.
+
+Every error the API returns uses one envelope (see app/api/errors.py):
+
+    {"error": {"code": "...", "message": "...", "request_id": "...", "provider": "...?",
+               "details": {...}?}}
+
+Provider adapters translate SDK-specific exceptions into the ``Provider*Error`` classes below,
+so services and the API layer never see SDK exception types.
+"""
+
+from __future__ import annotations
+
+from typing import Any, ClassVar
+
+
+class AppError(Exception):
+    status_code: ClassVar[int] = 500
+    code: ClassVar[str] = "internal_error"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        details: dict[str, Any] | None = None,
+        provider: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        self.details = details
+        self.provider = provider
+
+
+class NotFoundError(AppError):
+    status_code = 404
+    code = "not_found"
+
+
+class InvalidRequestError(AppError):
+    status_code = 400
+    code = "invalid_request"
+
+
+class CapabilityNotSupportedError(AppError):
+    """The selected provider/model cannot do what was asked. Never silently degraded."""
+
+    status_code = 422
+    code = "capability_not_supported"
+
+
+class ConfigurationError(AppError):
+    status_code = 500
+    code = "configuration_error"
+
+
+# --- Provider errors (raised only by provider adapters) -------------------------------------
+
+
+class ProviderError(AppError):
+    status_code = 502
+    code = "provider_error"
+    retryable: ClassVar[bool] = False
+
+
+class ProviderAuthError(ProviderError):
+    """Credentials missing, invalid or lacking permission. 502: it is our upstream that failed,
+    not the caller's authentication."""
+
+    code = "provider_auth_error"
+
+
+class ProviderBadRequestError(ProviderError):
+    status_code = 400
+    code = "provider_bad_request"
+
+
+class ProviderRateLimitError(ProviderError):
+    status_code = 429
+    code = "provider_rate_limited"
+    retryable = True
+
+    def __init__(self, message: str, *, retry_after: float | None = None, **kw: Any) -> None:
+        super().__init__(message, **kw)
+        self.retry_after = retry_after
+
+
+class ProviderTimeoutError(ProviderError):
+    status_code = 504
+    code = "provider_timeout"
+    retryable = True
+
+
+class ProviderUnavailableError(ProviderError):
+    status_code = 503
+    code = "provider_unavailable"
+    retryable = True
