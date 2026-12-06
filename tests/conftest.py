@@ -42,6 +42,11 @@ def clean_env(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -
     for key in list(os.environ):
         if key.startswith(_ENV_PREFIXES) or key in _ENV_NAMES:
             monkeypatch.delenv(key)
+    # Keep boto3 hermetic: botocore resolves credentials when a client is created, and without
+    # these it would read ~/.aws and probe the EC2 metadata endpoint over the network.
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    monkeypatch.setenv("AWS_CONFIG_FILE", "/nonexistent/aws-config")
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", "/nonexistent/aws-credentials")
 
 
 @pytest.fixture

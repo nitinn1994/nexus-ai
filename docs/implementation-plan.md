@@ -36,7 +36,7 @@ Runtime (all versions current on PyPI as of 2026-12-05; pinned with lower bounds
 | Rate limit | `redis` | Optional. |
 
 Dev: `pytest`, `pytest-asyncio`, `httpx2.MockTransport` (mocks OpenAI/Azure HTTP; see Phase 2 log),
-`botocore.stub.Stubber` (built into botocore, so no `moto`), `ruff`, `mypy`.
+a botocore `before-send` fake transport (no `moto`), `ruff`, `mypy`.
 
 **Not adding:** LangChain provider packages, `aioboto3`, `sse-starlette`, `moto`, a separate
 task queue. Each was considered and isn't needed yet.
@@ -50,7 +50,7 @@ one commit, and **a stop for your approval**.
 |---|---|---|---|
 | 1 ✅ | **Foundation** | `pyproject.toml` (uv), `app/main.py`, settings, error envelope, structlog, `/health`, Dockerfile, docker-compose (Postgres, Qdrant, Redis), CI (ruff + mypy + pytest), `.env.example` | App boots; `/health` 200; CI config valid; unit tests pass |
 | 2 ✅ | **Provider core + OpenAI** | `base.py` (ports, domain model), `capabilities.py`, `registry.py`, error translation, retry/timeout policy, OpenAI adapter: generate, stream, structured, tools, embeddings | Mocked (`httpx2.MockTransport`) tests for request building, normalization, streaming, error mapping |
-| 3 | **Bedrock** | Converse / ConverseStream, tool config, `outputConfig` structured output, Guardrails option, Titan/Cohere embeddings via `invoke_model`, thread bridge | `Stubber` tests incl. stream events and `ThrottlingException` → 429 |
+| 3 | **Bedrock** | Converse / ConverseStream, tool config, `outputConfig` structured output, Guardrails option, Titan/Cohere embeddings via `invoke_model`, thread bridge | botocore-level fake transport (see Phase 3 log) incl. stream events and `ThrottlingException` → 429 |
 | 4 | **Vertex AI** | google-genai adapter, ADC, streaming, function declarations (auto-calling off), JSON schema output, image input, `embed_content` | Mocked-client tests |
 | 5 | **Azure** | `AzureOpenAIProvider` (Entra or key), `FoundryProjectService` (list deployments/connections) | `respx` tests; Foundry client mocked |
 | 6 | **Generation API** | `/ai/generate`, `/ai/stream` (SSE), `/ai/structured`, `/providers`, `/providers/capabilities`; per-request provider/model override (whitelisted) | API tests via `httpx.AsyncClient` + fake provider; capability contract tests run against **all four** adapters |
@@ -100,3 +100,38 @@ created), fine-tuning, audio input beyond capability flags.
 - Discovery: `openai` 3.x uses **`httpx2`**, not `httpx`, so `respx` cannot mock it. The tests inject `httpx2.MockTransport` through the SDK's public `http_client` parameter instead. `respx` was removed (one dependency fewer).
 - Decisions: Responses API only (ADR-0008). Tool schemas are sent `strict: false` because the app validates arguments itself (Phase 8). Structured output uses `responses.parse` (strict JSON schema). Structured generation rejects tools (run the tool loop first). Only *opening* a stream is retried; a failure mid-stream is final. `insufficient_quota` 429s map to a non-retryable `provider_quota_exceeded`, unlike transient rate limits.
 - Bug caught by tests and fixed: errors raised by adapter mapping code (e.g. a mid-stream `error` event) were missing the provider name.
+
+### Phase 3: Amazon Bedrock (2026-12-06)
+- Done: `app/providers/bedrock/`:
+  - Converse `generate`, `stream` and structured output (`outputConfig.textFormat.json_schema`)
+  - `toolConfig` with tool choice auto / any / tool
+  - optional Guardrails (`guardrailConfig`)
+  - Titan and Cohere embeddings via `invoke_model`
+  - botocore error mapping, including errors raised inside the stream
+  - the registry entry
+  - `BedrockHarness` in the contract suite
+  - 44 Bedrock unit tests
+  - opt-in live tests
+- Verified: 131 tests pass (24 contract, of which 12 are Bedrock). ruff and strict mypy are clean. A
+  deliberate break in the mapping code made the wire-format tests fail, which confirms they check
+  real behaviour.
+- **Not verified:** real Bedrock calls. No `AWS_REGION` / `AWS_BEDROCK_MODEL_ID` / credentials
+  were available. Also unverified:
+  - which models accept `outputConfig` structured output and `toolChoice`
+  - the exact Cohere Embed response shape on Bedrock (both documented shapes are handled)
+
+  Run `NEXUS_LIVE_TESTS=1 uv run pytest -m live tests/live/test_bedrock_live.py`.
+- Testing approach changed from plan: `botocore.stub.Stubber` cannot stub `converse_stream`
+  (it rejects anything that isn't an EventStream). `tests/fakes/bedrock_server.py` instead hooks
+  botocore's `before-send` event. Requests go through the real serializer and responses through
+  the real parser, including binary event-stream frames.
+- Changed from ADR-0006 proposal: the stream is read one event per `to_thread` hop instead of
+  through a worker thread and queue. It is simpler and needs no cancellation handshake; ADR-0006 is
+  updated.
+- Discovery: botocore resolves credentials when the client is created. Without credentials, that
+  includes a probe of the EC2 metadata endpoint (about 2 s per client), so the test fixture now
+  disables IMDS and points the AWS config files at nothing. Tests stay hermetic and fast.
+- Refactor: JSON tool-argument parsing moved to `ToolCallPart.from_json` (shared by all
+  adapters; the Bedrock package must not import the OpenAI SDK).
+- New dependency: `boto3` (botocore ships no type hints; mypy ignores its imports rather than
+  adding `boto3-stubs`).

@@ -126,16 +126,6 @@ def _user_content(part: Part) -> dict[str, Any]:
 # --- response -------------------------------------------------------------------------------
 
 
-def parse_arguments(call_id: str, name: str, raw: str) -> ToolCallPart:
-    try:
-        parsed = json.loads(raw) if raw.strip() else {}
-    except json.JSONDecodeError:
-        parsed = None
-    if isinstance(parsed, dict):
-        return ToolCallPart(id=call_id, name=name, arguments=parsed)
-    return ToolCallPart(id=call_id, name=name, raw_arguments=raw)
-
-
 def message_from_response(response: Response) -> tuple[Message, bool]:
     """Return (assistant message, refused?)."""
     parts: list[Part] = []
@@ -149,7 +139,7 @@ def message_from_response(response: Response) -> tuple[Message, bool]:
                     refused = True
                     parts.append(TextPart(text=content.refusal))
         elif item.type == "function_call":
-            parts.append(parse_arguments(item.call_id, item.name, item.arguments))
+            parts.append(ToolCallPart.from_json(item.call_id, item.name, item.arguments))
         # Other item types (reasoning, built-in tool calls) are not part of the neutral model.
     if not parts:
         parts.append(TextPart(text=""))
@@ -225,7 +215,9 @@ async def map_stream(
             case "response.output_item.done" if event.item.type == "function_call":
                 saw_tool_call = True
                 item = event.item
-                yield ToolCallEvent(call=parse_arguments(item.call_id, item.name, item.arguments))
+                yield ToolCallEvent(
+                    call=ToolCallPart.from_json(item.call_id, item.name, item.arguments)
+                )
             case "response.completed" | "response.incomplete":
                 response = event.response
                 message, refused = message_from_response(response)

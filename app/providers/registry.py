@@ -24,6 +24,7 @@ from app.providers.resilience import RetryPolicy
 
 ADAPTER_MODULES: dict[ProviderName, str] = {
     ProviderName.OPENAI: "app.providers.openai.provider",
+    ProviderName.BEDROCK: "app.providers.bedrock.provider",
 }
 
 

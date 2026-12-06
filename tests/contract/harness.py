@@ -15,9 +15,11 @@ from openai import AsyncOpenAI
 
 from app.core.config import ProviderName
 from app.providers.base import BaseChatProvider
+from app.providers.bedrock import provider as bedrock
 from app.providers.capabilities import Capability, CapabilityResolver
 from app.providers.openai.provider import BASELINE_CAPABILITIES, OpenAIChatProvider
 from app.providers.resilience import RetryPolicy
+from tests.fakes import bedrock_server as br
 from tests.fakes import openai_server as oa
 
 
@@ -145,4 +147,58 @@ class OpenAIHarness(ProviderHarness):
         return call["call_id"], call["name"], output["output"]
 
 
-HARNESSES: list[type[ProviderHarness]] = [OpenAIHarness]
+class BedrockHarness(ProviderHarness):
+    name = ProviderName.BEDROCK
+
+    def __init__(self) -> None:
+        self.server = br.FakeBedrock()
+
+    def make(
+        self, *, remove: frozenset[Capability] = frozenset(), max_attempts: int = 1
+    ) -> BaseChatProvider:
+        resolver = CapabilityResolver(self.name, bedrock.BASELINE_CAPABILITIES - remove, {})
+        return bedrock.BedrockChatProvider(
+            self.server.client(),
+            default_model="anthropic.test-v1:0",
+            capabilities=resolver,
+            retry=fast_retry(max_attempts),
+        )
+
+    @property
+    def request_count(self) -> int:
+        return len(self.server.requests)
+
+    def add_text(self, text: str, *, input_tokens: int, output_tokens: int) -> None:
+        self.server.add_json(
+            br.converse([{"text": text}], usage_=br.usage(input_tokens, output_tokens))
+        )
+
+    def add_tool_call(self, call_id: str, name: str, args: dict[str, Any]) -> None:
+        self.server.add_json(br.converse([br.tool_use(call_id, name, args)], "tool_use"))
+
+    def add_stream_text(self, chunks: list[str]) -> None:
+        self.server.add_events(br.text_stream(chunks))
+
+    def add_stream_tool_call(self, call_id: str, name: str, args: dict[str, Any]) -> None:
+        raw = json.dumps(args)
+        self.server.add_events(br.tool_stream(call_id, name, [raw[:5], raw[5:]]))
+
+    def add_structured(self, json_text: str) -> None:
+        self.server.add_json(br.converse([{"text": json_text}]))
+
+    def add_auth_error(self) -> None:
+        self.server.add_error(403, "AccessDeniedException", "User: arn:aws:iam::123:user/x is not")
+
+    def add_rate_limit(self) -> None:
+        self.server.add_error(429, "ThrottlingException", "Too many requests")
+
+    def last_request_tool_exchange(self) -> tuple[str, str, str]:
+        messages = self.server.bodies[-1]["messages"]
+        blocks = [b for m in messages for b in m["content"]]
+        use = next(b["toolUse"] for b in blocks if "toolUse" in b)
+        result = next(b["toolResult"] for b in blocks if "toolResult" in b)
+        assert result["toolUseId"] == use["toolUseId"]
+        return use["toolUseId"], use["name"], result["content"][0]["text"]
+
+
+HARNESSES: list[type[ProviderHarness]] = [OpenAIHarness, BedrockHarness]

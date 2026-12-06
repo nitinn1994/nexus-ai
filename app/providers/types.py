@@ -6,6 +6,7 @@ Every adapter converts these types to and from its SDK. Nothing here imports a p
 from __future__ import annotations
 
 import base64
+import json
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
@@ -64,6 +65,17 @@ class ToolCallPart(_Frozen):
     name: str
     arguments: dict[str, Any] = Field(default_factory=dict)
     raw_arguments: str | None = None
+
+    @classmethod
+    def from_json(cls, call_id: str, name: str, raw: str) -> ToolCallPart:
+        """Build from a JSON argument string; keep ``raw`` if it is not a JSON object."""
+        try:
+            parsed = json.loads(raw) if raw.strip() else {}
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, dict):
+            return cls(id=call_id, name=name, arguments=parsed)
+        return cls(id=call_id, name=name, raw_arguments=raw)
 
 
 class ToolResultPart(_Frozen):

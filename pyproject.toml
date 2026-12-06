@@ -13,6 +13,7 @@ dependencies = [
     "structlog>=26.1",
     "openai>=3.65.0",
     "tenacity>=9.2.1",
+    "boto3>=1.44.19",
 ]
 
 [dependency-groups]
@@ -61,3 +62,8 @@ packages = ["app", "tests"]
 [[tool.mypy.overrides]]
 module = "tests.*"
 disallow_untyped_decorators = false
+
+[[tool.mypy.overrides]]
+# boto3/botocore ship no type information; adding boto3-stubs is not worth a dependency.
+module = ["boto3", "boto3.*", "botocore", "botocore.*"]
+ignore_missing_imports = true

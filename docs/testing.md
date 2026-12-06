@@ -21,6 +21,7 @@ NEXUS_LIVE_TESTS=1 uv run pytest -m live   # opt-in; also needs provider credent
 ## Mocking provider SDKs
 
 - **OpenAI / Azure OpenAI:** `tests/fakes/openai_server.py` is an in-process fake HTTP API injected via the SDK's `http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(...))`. It records requests, so tests assert on the exact JSON sent, and replays realistic Responses payloads including SSE streams. (`openai` 3.x uses `httpx2`, so `respx` does not apply.)
+- **Bedrock:** `tests/fakes/bedrock_server.py` registers a botocore `before-send` hook on a real `bedrock-runtime` client. Requests are serialized by botocore and recorded as JSON. Canned HTTP responses, including binary `vnd.amazon.eventstream` frames for ConverseStream and stream exception frames, are parsed by botocore itself. `Stubber` is not used because it cannot stub event streams. The test fixture disables the EC2 metadata probe and ignores `~/.aws`, so no test ever touches AWS.
 
 ## Contract suite
 
@@ -35,3 +36,16 @@ Phase 2 adds:
 - Provider core: domain-model validation, capability resolution and overrides, retry/timeout/error translation, the registry (lazy imports, disabled/unknown providers, startup failure for unimplemented ones).
 - OpenAI adapter: exact wire format (roles, images, tool history, tool choice, `store: false`, strict JSON schema for structured output), cached tokens, length/refusal/failed/incomplete responses, malformed tool arguments, stream error events and truncated streams, every HTTP error class, `Retry-After` parsing, quota vs rate limit, embeddings batching and order.
 - Live (opt-in): `tests/live/test_openai_live.py` covers generate, stream, structured, tool call and embeddings against the real API.
+
+Phase 3 adds:
+- Bedrock adapter:
+  - Converse wire format: system blocks, merged user/tool turns, image bytes and `s3://` images, `inferenceConfig`, `toolConfig` / tool choice, `guardrailConfig`, `outputConfig`
+  - explicit rejection of `tool_choice: none` and http image URLs
+  - every stop reason
+  - cached tokens
+  - streamed text and tool-use fragments, mid-stream throttling (translated, not retried), retry of stream opening, truncated streams
+  - every modeled service error
+  - botocore credential, timeout and connection errors
+  - Titan and Cohere embeddings
+  - registry wiring with Guardrails
+- Live (opt-in): `tests/live/test_bedrock_live.py`.

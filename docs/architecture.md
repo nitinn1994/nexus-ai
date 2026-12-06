@@ -1,6 +1,6 @@
 # NexusAI — Architecture
 
-Status: **Accepted.** Foundation and provider core implemented (Phases 1–2). Last updated 2026-12-05.
+Status: **Accepted.** Foundation, provider core, OpenAI and Bedrock adapters implemented (Phases 1–3). Last updated 2026-12-06.
 
 ## 1. Goal
 
@@ -103,8 +103,23 @@ which the API returns as **422** with code `capability_not_supported`.
 Notes:
 
 - **boto3 is synchronous.** Bedrock calls run through `asyncio.to_thread`. The `converse_stream`
-  event iterator is read in a worker thread and bridged to an async iterator through a queue.
-  That avoids an extra `aioboto3` dependency (ADR-0006).
+  EventStream is read one event per thread hop. That avoids an extra `aioboto3` dependency
+  (ADR-0006).
+- **Bedrock Converse differences the adapter makes explicit, not silent:**
+  - There is no `tool_choice: "none"`, so it fails with `capability_not_supported`.
+  - Image URLs are not accepted (only inline bytes or `s3://`), so an `http(s)` image URL fails
+    with `capability_not_supported`. The server never fetches URLs, which avoids SSRF.
+  - Tool results travel inside a user turn, and consecutive same-role turns are merged.
+  - `toolResult.status` is not sent, because Bedrock documents it for some model families only.
+    Errors are carried in the result text.
+  - Converse does not echo the model id, so results report the requested model id.
+  - `malformed_tool_use` / `malformed_model_output` raise `invalid_model_output`.
+- **Bedrock embeddings:** two families are supported, chosen from the model id:
+  - Titan Text Embeddings: one text per `invoke_model` call, up to 16 in parallel.
+  - Cohere Embed: 96 texts per call, with `search_document` / `search_query` input types.
+    Cohere responses carry no token count, so usage reads 0.
+
+  Any other embedding model fails at startup.
 - **openai 3.x uses `httpx2`** (a fork of `httpx`) as its HTTP client. Tests mock it with
   `httpx2.MockTransport`; `respx` does not work with it.
 - **The OpenAI adapter uses only the Responses API** (ADR-0008). Chat Completions is reserved for a
