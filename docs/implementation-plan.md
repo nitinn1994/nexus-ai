@@ -52,7 +52,7 @@ one commit, and **a stop for your approval**.
 | 2 ✅ | **Provider core + OpenAI** | `base.py` (ports, domain model), `capabilities.py`, `registry.py`, error translation, retry/timeout policy, OpenAI adapter: generate, stream, structured, tools, embeddings | Mocked (`httpx2.MockTransport`) tests for request building, normalization, streaming, error mapping |
 | 3 | **Bedrock** | Converse / ConverseStream, tool config, `outputConfig` structured output, Guardrails option, Titan/Cohere embeddings via `invoke_model`, thread bridge | botocore-level fake transport (see Phase 3 log) incl. stream events and `ThrottlingException` → 429 |
 | 4 | **Vertex AI** | google-genai adapter, ADC, streaming, function declarations (auto-calling off), JSON schema output, image input, `embed_content` | Mocked-client tests |
-| 5 | **Azure** | `AzureOpenAIProvider` (Entra or key), `FoundryProjectService` (list deployments/connections) | `respx` tests; Foundry client mocked |
+| 5 | **Azure** | `AzureOpenAIProvider` (Entra or key), `FoundryProjectService` (list deployments/connections) | `httpx2.MockTransport` tests (see Phase 5 log); Foundry client mocked |
 | 6 | **Generation API** | `/ai/generate`, `/ai/stream` (SSE), `/ai/structured`, `/providers`, `/providers/capabilities`; per-request provider/model override (whitelisted) | API tests via `httpx.AsyncClient` + fake provider; capability contract tests run against **all four** adapters |
 | 7 | **Conversations** | Postgres models + Alembic, repositories, `/chat`, `/chat/{id}/messages` (JSON + SSE), history trimming | Repository tests on a real Postgres (docker) marked `integration` |
 | 8 | **Tool calling** | `ToolRegistry`, `ToolLoop`, 4 sample tools on a seeded catalog, chat integration | Loop tests: valid args, invalid args fed back, iteration cap, tool timeout |
@@ -169,3 +169,41 @@ created), fine-tuning, audio input beyond capability flags.
 - New dependency: `google-genai` (pulls in `google-auth`; it uses the `httpx2` already present).
 - Tests: the fixture now also clears `GOOGLE_*` / `GEMINI_*` env vars, so a developer's
   `GOOGLE_API_KEY` or ADC path cannot leak into tests.
+
+### Phase 5: Azure (2026-12-07)
+- Done:
+  - `app/providers/azure/provider.py`: Azure OpenAI chat and embeddings on the v1 endpoint, with
+    the OpenAI mapping reused. Auth is Entra ID through `azure.identity.aio` (default) or an
+    API key. Azure's `content_filter` 400 maps to `content_refused`. Each provider closes its
+    own credential.
+  - `app/providers/azure/foundry.py`: `FoundryProjectService` (list deployments and
+    connections, with error mapping); optional.
+  - The registry entry. `AzureHarness` in the contract suite. 19 Azure unit tests. Opt-in live
+    tests, including Foundry.
+- Verified: 224 tests pass (52 contract: 13 per provider × 4). ruff and strict mypy are clean.
+- **Not verified:** real Azure calls. No resource, deployment or Entra sign-in was available.
+  Foundry operations are mocked at the client-operation level, using the SDK's real model
+  classes. Their HTTP layer is not exercised. Run
+  `NEXUS_LIVE_TESTS=1 uv run pytest -m live tests/live/test_azure_live.py`.
+- Verified against Microsoft docs (v1 API lifecycle and Responses how-to): the base URL format,
+  no `api-version`, the token provider passed as `api_key`, the scope `https://ai.azure.com/.default`,
+  `model` = deployment name, and the `content_filter` error code. The docs do not mention
+  embeddings on v1 explicitly. They are served by the same OpenAI-compatible surface, which is
+  unverified live.
+- Changed from ADR-0005 proposal: the token scope is `https://ai.azure.com/.default`, as Microsoft
+  documents for v1, instead of `cognitiveservices.azure.com`. It can be overridden with
+  `AZURE_OPENAI_TOKEN_SCOPE`.
+- Found by tests and fixed:
+  1. azure-core's async clients need aiohttp, so `AIProjectClient` could not be built, and
+     managed-identity Entra auth would have failed in production. Fixed by adding
+     `azure-core[aio]`.
+  2. With aiohttp installed, google-genai silently switches Vertex to aiohttp. The Vertex client
+     is now pinned to httpx2 (`async_client_args={"transport": httpx2.AsyncHTTPTransport()}`),
+     and a test guards it.
+  3. Foundry connection types are an enum, so the value (e.g. `CognitiveSearch`) is now reported.
+- Type change: adapter error translators may now return any `AppError` (previously only
+  `ProviderError`), so a provider refusal can become `content_refused`. Only retryable
+  `ProviderError`s are retried.
+- Not wired yet: `FoundryProjectService` has no route. Phase 6 exposes it (e.g. under
+  `/providers`).
+- New dependencies: `azure-identity`, `azure-ai-projects`, `azure-core[aio]` (aiohttp).

@@ -15,7 +15,7 @@ from openai import AsyncOpenAI
 from pydantic import BaseModel
 
 from app.core.config import ProviderName, Settings
-from app.core.exceptions import ContentRefusedError, ModelOutputError, ProviderError
+from app.core.exceptions import AppError, ContentRefusedError, ModelOutputError
 from app.providers.base import BaseChatProvider, BaseEmbeddingProvider, EmbeddingInputType
 from app.providers.capabilities import Capability, CapabilityResolver, caps
 from app.providers.openai.errors import translate_openai_error
@@ -93,7 +93,7 @@ class OpenAIChatProvider(BaseChatProvider):
 
         return events()
 
-    def _translate_error(self, exc: Exception) -> ProviderError | None:
+    def _translate_error(self, exc: Exception) -> AppError | None:
         return translate_openai_error(exc)
 
     async def aclose(self) -> None:
@@ -122,7 +122,7 @@ class OpenAIEmbeddingProvider(BaseEmbeddingProvider):
         ordered = sorted(response.data, key=lambda d: d.index)
         return [d.embedding for d in ordered], response.usage.prompt_tokens
 
-    def _translate_error(self, exc: Exception) -> ProviderError | None:
+    def _translate_error(self, exc: Exception) -> AppError | None:
         return translate_openai_error(exc)
 
     async def aclose(self) -> None:

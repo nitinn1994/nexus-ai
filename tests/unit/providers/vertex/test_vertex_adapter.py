@@ -498,5 +498,7 @@ async def test_registry_builds_vertex_without_credentials(
     assert (api.vertexai, api.project, api.location) == (True, "my-project", "europe-west4")
     assert api._http_options.timeout == 12500
     assert api._http_options.retry_options is None  # the SDK never retries
+    # aiohttp is installed (azure-core[aio]); Vertex must still use httpx2.
+    assert api._use_aiohttp() is False
     assert registry.embedding().model == "text-embedding-005"
     await registry.aclose()

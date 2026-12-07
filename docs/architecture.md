@@ -1,6 +1,6 @@
 # NexusAI — Architecture
 
-Status: **Accepted.** Foundation, provider core, OpenAI, Bedrock and Vertex AI adapters implemented (Phases 1–4). Last updated 2026-12-07.
+Status: **Accepted.** Foundation, provider core and all four provider adapters (OpenAI, Bedrock, Vertex AI, Azure) implemented (Phases 1–5). Last updated 2026-12-07.
 
 ## 1. Goal
 
@@ -99,7 +99,7 @@ which the API returns as **422** with code `capability_not_supported`.
 | OpenAI | `openai` 3.65.0 | `AsyncOpenAI` | `responses.create` (`stream=True`) | `responses.parse` (`text` format) | Responses function tools | `embeddings.create` |
 | Bedrock | `boto3` 1.44.19 | `boto3.client("bedrock-runtime")` | `converse` / `converse_stream` | `outputConfig.textFormat.jsonSchema` (model-dependent) | `toolConfig` | `invoke_model` (embedding models) |
 | Vertex | `google-genai` 3.7.0 | `genai.Client(vertexai=True, project, location)` → `client.aio.models` | `generate_content` / `generate_content_stream` | `response_mime_type` + `response_json_schema` | `FunctionDeclaration`, **`automatic_function_calling` disabled** | `embed_content` |
-| Azure OpenAI | `openai` 3.65.0 + `azure-identity` 1.27.1 | `AsyncOpenAI(base_url=<resource>/openai/v1/, api_key=<Entra token provider>)` | `responses.create` | `responses.parse` | Responses function tools | `embeddings.create` |
+| Azure OpenAI | `openai` 3.65.0 + `azure-identity` 1.27.1 | `AsyncOpenAI(base_url=<resource>/openai/v1/, api_key=<Entra token provider, scope https://ai.azure.com/.default>)` | `responses.create` | `responses.parse` | Responses function tools | `embeddings.create` |
 | Azure Foundry project | `azure-ai-projects` 2.11.0 | `azure.ai.projects.aio.AIProjectClient(endpoint, credential)` | via `get_openai_client()` | — | — | — |
 
 Notes:
@@ -143,10 +143,19 @@ Notes:
   - Thought parts are dropped from the reply text.
   - ADC is loaded on the first request, so the app starts without Google credentials.
   - The SDK's own retries stay off (`retry_options` unset).
-- **Azure is split in two** (ADR-0005). `AzureOpenAIProvider` handles inference through the
-  OpenAI-compatible endpoint. `FoundryProjectService` handles project operations
-  (`deployments`, `connections`, `indexes`, `agents`) through `AIProjectClient`. Inference never
-  depends on the Foundry SDK.
+- **Azure is split in two** (ADR-0005).
+  - `AzureOpenAIChatProvider` / `AzureOpenAIEmbeddingProvider` handle inference through the
+    v1 OpenAI-compatible endpoint, reusing the OpenAI mapping. `model` is the deployment name,
+    so `MODEL_CAPABILITY_OVERRIDES` patterns match deployment names.
+  - `FoundryProjectService` handles read-only project operations (`deployments`,
+    `connections`) through `AIProjectClient`. Inference never depends on the Foundry SDK.
+  - Azure's `content_filter` 400 becomes `content_refused` (422).
+- **HTTP stacks:**
+  - openai and google-genai: `httpx2`. Vertex is pinned to it explicitly, because google-genai
+    otherwise prefers aiohttp when it is installed.
+  - boto3: urllib3.
+  - azure-core async (Foundry, managed-identity token requests): aiohttp, from
+    `azure-core[aio]`.
 - Bedrock Guardrails go in as optional `guardrailConfig` on Converse, plus `apply_guardrail` for
   checks on input alone. Bedrock Knowledge Bases (`bedrock-agent-runtime.retrieve_and_generate`)
   and Vertex RAG Engine are **native RAG extensions**. They are optional and never replace the

@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import Any
 
+import httpx2
 from google import genai
 from google.genai import types as gt
 from pydantic import BaseModel
@@ -181,6 +182,10 @@ def build_client(settings: Settings, **overrides: Any) -> genai.Client:
         timeout=int(settings.request_timeout_seconds * 1000),  # milliseconds
         # retry_options is left unset: the SDK then never retries (retries are owned by
         # app.providers.resilience).
+        # google-genai switches async calls to aiohttp whenever aiohttp is importable (it is,
+        # via azure-core[aio]). Passing an httpx2 transport keeps the SDK on httpx2, the stack
+        # the error mapping and the tests are written for.
+        async_client_args={"transport": httpx2.AsyncHTTPTransport()},
         **overrides.pop("http_options", {}),
     )
     return genai.Client(

@@ -29,7 +29,8 @@ from app.core.logging import get_logger
 
 log = get_logger(__name__)
 
-ErrorTranslator = Callable[[Exception], ProviderError | None]
+# Returns the AppError to raise instead (usually a ProviderError), or None to re-raise as is.
+ErrorTranslator = Callable[[Exception], AppError | None]
 
 
 @dataclass(frozen=True)
@@ -66,7 +67,7 @@ def _make_wait(policy: RetryPolicy) -> Callable[[RetryCallState], float]:
 async def translate_errors[T](
     fn: Callable[[], Awaitable[T]], translate: ErrorTranslator, *, provider: str
 ) -> T:
-    """Run ``fn``; convert SDK exceptions into ProviderError subclasses."""
+    """Run ``fn``; convert SDK exceptions into AppErrors (normally ProviderError subclasses)."""
     try:
         return await fn()
     except ProviderError as exc:

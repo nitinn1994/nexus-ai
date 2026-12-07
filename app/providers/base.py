@@ -131,7 +131,7 @@ class BaseChatProvider(ABC):
         """Start the request (awaited, retried) and return the event iterator."""
 
     @abstractmethod
-    def _translate_error(self, exc: Exception) -> ProviderError | None:
+    def _translate_error(self, exc: Exception) -> AppError | None:
         """Map an SDK exception to a ProviderError, or None to let it propagate."""
 
     # --- helpers ----------------------------------------------------------------------------
@@ -217,7 +217,7 @@ class BaseEmbeddingProvider(ABC):
         """Return (vectors in input order, input tokens used)."""
 
     @abstractmethod
-    def _translate_error(self, exc: Exception) -> ProviderError | None: ...
+    def _translate_error(self, exc: Exception) -> AppError | None: ...
 
 
 def parse_structured[T: BaseModel](text: str, schema: type[T], *, provider: str) -> T:

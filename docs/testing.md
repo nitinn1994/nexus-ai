@@ -20,7 +20,7 @@ NEXUS_LIVE_TESTS=1 uv run pytest -m live   # opt-in; also needs provider credent
 
 ## Mocking provider SDKs
 
-- **OpenAI / Azure OpenAI:** `tests/fakes/openai_server.py` is an in-process fake HTTP API injected via the SDK's `http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(...))`. It records requests, so tests assert on the exact JSON sent, and replays realistic Responses payloads including SSE streams. (`openai` 3.x uses `httpx2`, so `respx` does not apply.)
+- **OpenAI / Azure OpenAI:** (Azure reuses the same fake with the v1 base URL; Entra ID is tested with a fake `AsyncTokenCredential` behind the real `get_bearer_token_provider`) `tests/fakes/openai_server.py` is an in-process fake HTTP API injected via the SDK's `http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(...))`. It records requests, so tests assert on the exact JSON sent, and replays realistic Responses payloads including SSE streams. (`openai` 3.x uses `httpx2`, so `respx` does not apply.)
 - **Vertex AI:** `tests/fakes/vertex_server.py` injects `httpx2.MockTransport` through the SDK's public `HttpOptions(httpx_async_client=...)`, with a static OAuth token so ADC is never consulted. google-genai serializes requests (recorded as JSON) and parses canned responses, including `alt=sse` streams.
 - **Bedrock:** `tests/fakes/bedrock_server.py` registers a botocore `before-send` hook on a real `bedrock-runtime` client. Requests are serialized by botocore and recorded as JSON. Canned HTTP responses, including binary `vnd.amazon.eventstream` frames for ConverseStream and stream exception frames, are parsed by botocore itself. `Stubber` is not used because it cannot stub event streams. The test fixture disables the EC2 metadata probe and ignores `~/.aws`, so no test ever touches AWS.
 
@@ -66,3 +66,16 @@ Phase 4 adds:
 - Contract: stream opening is retried on rate limits (all providers).
 - Resilience: backoff bounds, jitter, cap and `Retry-After`.
 - Live (opt-in): `tests/live/test_vertex_live.py`.
+
+Phase 5 adds:
+- Azure adapter:
+  - the v1 URL (idempotent normalization, no `api-version`)
+  - key vs Entra ID auth: documented scope, scope override, token caching, no token fetched at startup, credential closed on shutdown
+  - deployment name sent as `model`
+  - `content_filter` 400 becomes a refusal and is not retried; output content-filter finish reason
+  - auth errors don't echo the message
+  - embeddings on the embedding deployment
+  - registry wiring
+- Foundry: deployment and connection mapping from the SDK's model classes, enum connection types, no credentials requested, error translation and retry, optional construction.
+- Vertex: the client stays on httpx2 even though aiohttp is installed.
+- Live (opt-in): `tests/live/test_azure_live.py`.

@@ -10,6 +10,7 @@ from app.core.exceptions import (
     ConfigurationError,
     InvalidRequestError,
 )
+from app.providers import registry as registry_module
 from app.providers.openai.provider import OpenAIChatProvider, OpenAIEmbeddingProvider
 from app.providers.registry import ProviderRegistry
 
@@ -38,7 +39,11 @@ def test_unknown_and_disabled_providers(make_settings: Callable[..., Settings]) 
         registry.embedding()
 
 
-def test_unimplemented_provider_fails_at_startup(make_settings: Callable[..., Settings]) -> None:
+def test_unimplemented_provider_fails_at_startup(
+    make_settings: Callable[..., Settings], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Every provider is implemented today; simulate a missing adapter to keep the path covered.
+    monkeypatch.delitem(registry_module.ADAPTER_MODULES, ProviderName.AZURE)
     settings = make_settings(
         **OPENAI,
         ENABLED_PROVIDERS="openai,azure",

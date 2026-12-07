@@ -101,6 +101,9 @@ class AzureSettings(_EnvSettings):
     openai_deployment: str | None = None
     openai_embedding_deployment: str | None = None
     ai_project_endpoint: str | None = None  # Foundry project operations only
+    # Entra ID scope for inference tokens (Microsoft's documented scope for the v1 API).
+    # Override only for sovereign clouds.
+    openai_token_scope: str = "https://ai.azure.com/.default"  # noqa: S105 - OAuth scope, not a secret
 
     def missing(self, *, embeddings: bool) -> list[str]:
         out = [] if self.openai_endpoint else ["AZURE_OPENAI_ENDPOINT"]

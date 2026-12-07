@@ -14,6 +14,7 @@ from typing import Any
 from openai import AsyncOpenAI
 
 from app.core.config import ProviderName
+from app.providers.azure import provider as azure
 from app.providers.base import BaseChatProvider
 from app.providers.bedrock import provider as bedrock
 from app.providers.capabilities import Capability, CapabilityResolver
@@ -259,4 +260,32 @@ class VertexHarness(ProviderHarness):
         return call["id"], call["name"], result["response"]["output"]
 
 
-HARNESSES: list[type[ProviderHarness]] = [OpenAIHarness, BedrockHarness, VertexHarness]
+class AzureHarness(OpenAIHarness):
+    """Azure OpenAI speaks the OpenAI Responses API; only the client wiring differs."""
+
+    name = ProviderName.AZURE
+
+    def make(
+        self, *, remove: frozenset[Capability] = frozenset(), max_attempts: int = 1
+    ) -> BaseChatProvider:
+        client = AsyncOpenAI(
+            api_key="test-key",
+            base_url=azure.v1_base_url("https://res.openai.azure.com"),
+            max_retries=0,
+            http_client=self.server.http_client(),
+        )
+        resolver = CapabilityResolver(self.name, azure.BASELINE_CAPABILITIES - remove, {})
+        return azure.AzureOpenAIChatProvider(
+            client,
+            default_model="my-gpt-deployment",
+            capabilities=resolver,
+            retry=fast_retry(max_attempts),
+        )
+
+
+HARNESSES: list[type[ProviderHarness]] = [
+    OpenAIHarness,
+    BedrockHarness,
+    VertexHarness,
+    AzureHarness,
+]

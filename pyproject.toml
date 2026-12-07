@@ -15,6 +15,9 @@ dependencies = [
     "tenacity>=9.1,<10",
     "boto3>=1.44.19",
     "google-genai>=3.7.0",
+    "azure-identity>=1.27.1",
+    "azure-ai-projects>=2.11.0",
+    "azure-core[aio]>=1.41.0",
 ]
 
 [dependency-groups]
