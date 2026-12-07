@@ -2,7 +2,7 @@
 
 A multi-cloud generative AI backend (FastAPI). It runs the same chat, structured output, tool calling, RAG and agent features on **OpenAI, Amazon Bedrock, Google Vertex AI and Azure AI**, with the provider chosen by configuration.
 
-**Status:** Phases 1–5 complete: foundation, provider core (interfaces, capabilities, retries, registry), and adapters for OpenAI, Amazon Bedrock, Google Vertex AI and Azure (Azure OpenAI + Foundry project operations). The HTTP API for generation comes next. See the [implementation plan](docs/implementation-plan.md).
+**Status:** Phases 1–6 complete: foundation, provider core, adapters for OpenAI, Amazon Bedrock, Google Vertex AI and Azure, and the generation API (`/api/v1/ai/*`, `/api/v1/providers*`). Conversations (Postgres) come next. See the [implementation plan](docs/implementation-plan.md).
 
 ## Quick start (local)
 
@@ -22,6 +22,37 @@ cp .env.example .env
 docker compose up --build
 ```
 
+## Using the API
+
+Interactive docs: `http://localhost:8000/docs` (disabled when `APP_ENV=production`).
+
+```bash
+# One-shot generation (default provider and model)
+curl -s localhost:8000/api/v1/ai/generate -H 'content-type: application/json' \
+  -d '{"prompt": "Summarize RAG in one sentence.", "max_output_tokens": 200}'
+
+# Pick another enabled provider (and an allowlisted model, see ALLOWED_MODELS)
+curl -s localhost:8000/api/v1/ai/generate -H 'content-type: application/json' \
+  -d '{"provider": "bedrock", "messages": [{"role": "user", "content": "Hello"}]}'
+
+# Streaming (server-sent events: delta ... then done, or error)
+curl -sN localhost:8000/api/v1/ai/stream -H 'content-type: application/json' \
+  -d '{"prompt": "Count to five."}'
+
+# Structured output against a named schema (list them: GET /api/v1/ai/schemas)
+curl -s localhost:8000/api/v1/ai/structured -H 'content-type: application/json' \
+  -d '{"prompt": "My parcel is 2 weeks late!", "schema_name": "ticket_triage"}'
+
+# What is enabled, and what each provider/model supports
+curl -s localhost:8000/api/v1/providers
+curl -s localhost:8000/api/v1/providers/capabilities
+```
+
+Errors always use one shape: `{"error": {"code", "message", "request_id", "provider?", "details?"}}`.
+A feature the provider or model can't do returns **422 `capability_not_supported`** before any
+provider call. Upstream failures are 429 / 502 / 503 / 504, and rate limits include `Retry-After`
+when the provider sends one.
+
 ## Configuration
 
 All configuration comes from environment variables (or `.env`). Only the providers you enable need settings. A missing value fails at startup with a message naming the variable.
@@ -32,6 +63,7 @@ All configuration comes from environment variables (or `.env`). Only the provide
 | `AI_MODEL` | Optional; overrides the default provider's model/deployment |
 | `ENABLED_PROVIDERS` | Comma list of extra chat providers selectable per request |
 | `EMBEDDING_PROVIDER` | Provider used for RAG embeddings (may differ from `AI_PROVIDER`) |
+| `ALLOWED_MODELS` | JSON of model globs clients may request per provider (default: only the configured models) |
 
 Per-provider variables and how authentication works:
 

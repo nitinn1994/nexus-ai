@@ -142,6 +142,10 @@ class Settings(_EnvSettings):
         default_factory=dict
     )
 
+    # Models a client may request per call, besides each provider's default model.
+    # JSON: {"<provider>": ["<model glob>", ...]}. Empty (default): only default models.
+    allowed_models: dict[ProviderName, list[str]] = Field(default_factory=dict)
+
     database_url: SecretStr | None = None
     qdrant_url: str | None = None
     qdrant_api_key: SecretStr | None = None

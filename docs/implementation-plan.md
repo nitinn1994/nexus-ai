@@ -207,3 +207,32 @@ created), fine-tuning, audio input beyond capability flags.
 - Not wired yet: `FoundryProjectService` has no route. Phase 6 exposes it (e.g. under
   `/providers`).
 - New dependencies: `azure-identity`, `azure-ai-projects`, `azure-core[aio]` (aiohttp).
+
+### Phase 6: Generation API (2026-12-07)
+- Done:
+  - `POST /api/v1/ai/generate`, `/stream` (SSE), `/structured`; `GET /api/v1/ai/schemas`
+  - `GET /api/v1/providers`, `/providers/capabilities` (optionally per provider and model),
+    `/providers/azure/deployments` (Foundry)
+  - `GenerationService` (provider and model resolution, `ALLOWED_MODELS`, usage logging)
+  - Request models: `prompt` or `messages`, with text and image parts and size limits;
+    `extra="forbid"`.
+  - Foundry service lifecycle in the app.
+- Verified:
+  - 284 tests pass:
+    - 28 route tests on a scripted provider
+    - 32 API contract tests that run the HTTP endpoints against **all four real adapters**
+      through their SDK fakes
+  - ruff and strict mypy are clean.
+  - Smoke test on a real uvicorn process against a local stand-in for the OpenAI HTTP API:
+    generate, the SSE wire format through the middleware, error envelope, capabilities, and
+    usage log lines without content.
+- Decisions:
+  - Structured output uses named server-side schemas (ADR-0009). There are three sample
+    schemas: `sentiment_analysis`, `product_extraction`, `ticket_triage`.
+  - Model override is deny-by-default through `ALLOWED_MODELS`.
+  - Stream errors before the first event are JSON responses; after it, `event: error`.
+- Found while building: FastAPI 0.165 treats `response_class=EventSourceResponse` as "the
+  endpoint is a generator". The stream route returns the response object itself, so it can
+  read the first event first.
+- Not in scope here: tool calling over HTTP (Phase 8, with conversations), API-key auth and
+  rate limiting (Phase 11), and persisted usage and cost (Phase 11).

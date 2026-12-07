@@ -1,6 +1,6 @@
 # NexusAI — Architecture
 
-Status: **Accepted.** Foundation, provider core and all four provider adapters (OpenAI, Bedrock, Vertex AI, Azure) implemented (Phases 1–5). Last updated 2026-12-07.
+Status: **Accepted.** Foundation, provider core, all four provider adapters and the generation API implemented (Phases 1–6). Last updated 2026-12-07.
 
 ## 1. Goal
 
@@ -160,6 +160,23 @@ Notes:
   checks on input alone. Bedrock Knowledge Bases (`bedrock-agent-runtime.retrieve_and_generate`)
   and Vertex RAG Engine are **native RAG extensions**. They are optional and never replace the
   provider-independent RAG pipeline.
+
+## 5a. Generation API (Phase 6)
+
+- `app/api/routes/ai.py`: `/api/v1/ai/generate`, `/stream` (SSE), `/structured` and `/schemas`.
+  `app/api/routes/providers.py`: `/api/v1/providers`, `/capabilities` and `/azure/deployments`.
+  The routes depend only on `GenerationService` (`app/services/generation.py`).
+- **Provider and model selection:** `provider` must be enabled. `model` must be the provider's
+  default or match an `ALLOWED_MODELS` glob, so clients cannot pick arbitrary (possibly
+  expensive) models. Anything else is 400 `invalid_request`.
+- **Streaming:** the route reads the first event *before* returning the
+  `EventSourceResponse`, so validation, capability, auth and rate-limit errors are normal JSON
+  responses with the right status. After that, failures are sent as `event: error` with the
+  standard body. Unexpected exceptions become a generic `internal_error`. Events are `delta`
+  `{text}` and `done` `{provider, model, finish_reason, usage, response_id}`.
+- **Structured output:** uses named server-side schemas (ADR-0009).
+- **Usage logging:** one `generation` log line per call (operation, provider, model, tokens,
+  latency). Prompts and outputs are never logged. Persisting usage and cost comes in Phase 11.
 
 ## 6. Conversations and state
 

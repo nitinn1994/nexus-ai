@@ -7,7 +7,9 @@ from typing import Annotated
 from fastapi import Depends, Request
 
 from app.core.config import Settings
+from app.providers.azure.foundry import FoundryProjectService
 from app.providers.registry import ProviderRegistry
+from app.services.generation import GenerationService
 
 
 def get_settings(request: Request) -> Settings:
@@ -24,3 +26,18 @@ def get_registry(request: Request) -> ProviderRegistry:
 
 
 RegistryDep = Annotated[ProviderRegistry, Depends(get_registry)]
+
+
+def get_generation_service(registry: RegistryDep, settings: SettingsDep) -> GenerationService:
+    return GenerationService(registry, settings)
+
+
+GenerationServiceDep = Annotated[GenerationService, Depends(get_generation_service)]
+
+
+def get_foundry(request: Request) -> FoundryProjectService | None:
+    foundry: FoundryProjectService | None = request.app.state.foundry
+    return foundry
+
+
+FoundryDep = Annotated[FoundryProjectService | None, Depends(get_foundry)]

@@ -79,3 +79,20 @@ Phase 5 adds:
 - Foundry: deployment and connection mapping from the SDK's model classes, enum connection types, no credentials requested, error translation and retry, optional construction.
 - Vertex: the client stays on httpx2 even though aiohttp is installed.
 - Live (opt-in): `tests/live/test_azure_live.py`.
+
+Phase 6 adds:
+- API routes, using `tests/fakes/scripted_provider.py` (a real `BaseChatProvider` with scripted
+  hooks):
+  - prompt and messages input, image parts, validation errors
+  - provider selection, disabled providers, the model allowlist
+  - capability 422 with no provider call
+  - error envelope and `Retry-After`
+  - the SSE wire format: errors before the first event are JSON; mid-stream errors become an
+    `error` event; internal details are never leaked
+  - structured output: valid, invalid (502) and unknown schemas
+  - schema listing, providers, the capability matrix with per-model overrides, Foundry
+    deployments, and the OpenAPI paths
+- API contract (`tests/contract/test_api_contract.py`): the HTTP endpoints against all four
+  real adapters through their SDK fakes. It covers generate, stream, structured output,
+  capability 422 for structured, stream and image input, auth errors, and 429 on stream
+  opening.
