@@ -1,6 +1,6 @@
 # NexusAI — Architecture
 
-Status: **Accepted.** Foundation, provider core, all four provider adapters and the generation API implemented (Phases 1–6). Last updated 2026-12-07.
+Status: **Accepted.** Foundation, provider core, all four provider adapters, the generation API and conversations implemented (Phases 1–7). Last updated 2026-12-07.
 
 ## 1. Goal
 
@@ -187,6 +187,38 @@ conversation possible and the behavior consistent (ADR-0002).
 
 Tables (initial): `conversations`, `messages` (JSONB parts), `documents`, `document_chunks`
 (metadata only; vectors live in Qdrant), `usage_records`, `agent_runs`.
+
+Implemented in Phase 7 (details and trade-offs in ADR-0002):
+
+- **Layers:** `app/api/routes/chat.py` → `ChatService` (`app/services/chat.py`) →
+  `ConversationRepository` port (`app/repositories/conversations.py`) →
+  `SqlConversationRepository` (SQLAlchemy 2.1 async, psycopg 3). Schema changes go through
+  Alembic (`app/db/migrations`), applied with `python -m app.db.migrate` (the compose `migrate`
+  service runs it before the API starts).
+- **Endpoints:**
+
+  | Method and path | What it does |
+  |---|---|
+  | `POST /api/v1/chat` | Start a conversation with its first message: 201 with the reply, or SSE with `stream: true` |
+  | `POST /api/v1/chat/{id}/messages` | Next turn: 200 with the reply, or SSE |
+  | `GET /api/v1/chat/{id}` | Conversation and its latest messages (`limit`, `before` paging) |
+  | `DELETE /api/v1/chat/{id}` | Delete it and its messages (204) |
+
+- **A turn:** resolve provider and model (the conversation's defaults, or this turn's
+  override, subject to `ALLOWED_MODELS`) → load and trim history → call the provider → store
+  the user message and reply in one transaction. Nothing is stored if the provider fails or a
+  stream is interrupted.
+- **Streaming:** `delta` events, then `done` `{conversation_id, message_id, seq, provider,
+  model, finish_reason, usage, response_id}` once the reply is stored. The conversation id is
+  also in the `X-Conversation-Id` header. The SSE plumbing is shared with `/ai/stream`
+  (`app/api/sse.py`).
+- **Availability:** without `DATABASE_URL` the chat endpoints return 503
+  `feature_not_configured`, and the rest of the API works. The engine connects lazily, so the
+  app starts even if PostgreSQL is down; database outages return 503 `database_unavailable`, and
+  a database without the schema returns 503 with a hint in the server log.
+- **Not yet:** ownership of conversations (they are addressed by unguessable UUIDs until API-key
+  auth arrives in Phase 11, which is also when listing conversations becomes safe), and
+  summarizing trimmed history.
 
 ## 7. Tool calling
 

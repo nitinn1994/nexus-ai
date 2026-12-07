@@ -63,6 +63,10 @@ class ProviderHarness(ABC):
     def last_request_tool_exchange(self) -> tuple[str, str, str]:
         """(tool call id sent back, tool name, tool result content) from the last request."""
 
+    @abstractmethod
+    def last_request_transcript(self) -> list[tuple[str, str]]:
+        """(user|assistant, text) for each non-system turn sent in the last request."""
+
 
 class OpenAIHarness(ProviderHarness):
     name = ProviderName.OPENAI
@@ -149,6 +153,15 @@ class OpenAIHarness(ProviderHarness):
         assert output["call_id"] == call["call_id"]
         return call["call_id"], call["name"], output["output"]
 
+    def last_request_transcript(self) -> list[tuple[str, str]]:
+        out = []
+        for item in self.server.bodies[-1]["input"]:
+            if item.get("role") in ("user", "assistant"):
+                content = item["content"]
+                text = content if isinstance(content, str) else "".join(c["text"] for c in content)
+                out.append((item["role"], text))
+        return out
+
 
 class BedrockHarness(ProviderHarness):
     name = ProviderName.BEDROCK
@@ -202,6 +215,12 @@ class BedrockHarness(ProviderHarness):
         result = next(b["toolResult"] for b in blocks if "toolResult" in b)
         assert result["toolUseId"] == use["toolUseId"]
         return use["toolUseId"], use["name"], result["content"][0]["text"]
+
+    def last_request_transcript(self) -> list[tuple[str, str]]:
+        return [
+            (m["role"], "".join(b.get("text", "") for b in m["content"]))
+            for m in self.server.bodies[-1]["messages"]
+        ]
 
 
 class VertexHarness(ProviderHarness):
@@ -258,6 +277,13 @@ class VertexHarness(ProviderHarness):
         assert result["id"] == call["id"]
         assert result["name"] == call["name"]
         return call["id"], call["name"], result["response"]["output"]
+
+    def last_request_transcript(self) -> list[tuple[str, str]]:
+        roles = {"user": "user", "model": "assistant"}
+        return [
+            (roles[c["role"]], "".join(p.get("text", "") for p in c["parts"]))
+            for c in self.server.bodies[-1]["contents"]
+        ]
 
 
 class AzureHarness(OpenAIHarness):

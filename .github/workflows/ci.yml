@@ -27,6 +27,34 @@ jobs:
       # call paid cloud APIs and are never run in CI by default.
       - run: uv run pytest -m "not integration and not live"
 
+  integration:
+    # PostgreSQL as a GitHub Actions service container (no cloud resources).
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: nexus
+          POSTGRES_PASSWORD: nexus
+          POSTGRES_DB: nexus_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U nexus -d nexus_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      NEXUS_TEST_DATABASE_URL: postgresql://nexus:nexus@localhost:5432/nexus_test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          version: "0.12.19"
+          enable-cache: true
+      - run: uv python install 3.12
+      - run: uv sync --locked
+      - run: uv run pytest -m integration
+
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 15

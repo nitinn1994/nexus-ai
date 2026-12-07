@@ -18,6 +18,9 @@ dependencies = [
     "azure-identity>=1.27.1",
     "azure-ai-projects>=2.11.0",
     "azure-core[aio]>=1.41.0",
+    "sqlalchemy[asyncio]>=2.1.10",
+    "psycopg[binary]>=3.3.9",
+    "alembic>=1.20.1",
 ]
 
 [dependency-groups]
@@ -71,3 +74,8 @@ disallow_untyped_decorators = false
 # boto3/botocore ship no type information; adding boto3-stubs is not worth a dependency.
 module = ["boto3", "boto3.*", "botocore", "botocore.*"]
 ignore_missing_imports = true
+
+[tool.alembic]
+# For authoring migrations with the alembic CLI. The app runs them via `python -m app.db.migrate`.
+script_location = "%(here)s/app/db/migrations"
+prepend_sys_path = ["."]

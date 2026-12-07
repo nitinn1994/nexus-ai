@@ -7,8 +7,11 @@ from typing import Annotated
 from fastapi import Depends, Request
 
 from app.core.config import Settings
+from app.core.exceptions import FeatureNotConfiguredError
 from app.providers.azure.foundry import FoundryProjectService
 from app.providers.registry import ProviderRegistry
+from app.repositories.conversations import ConversationRepository
+from app.services.chat import ChatService
 from app.services.generation import GenerationService
 
 
@@ -41,3 +44,15 @@ def get_foundry(request: Request) -> FoundryProjectService | None:
 
 
 FoundryDep = Annotated[FoundryProjectService | None, Depends(get_foundry)]
+
+
+def get_chat_service(request: Request, generation: GenerationServiceDep) -> ChatService:
+    repo: ConversationRepository | None = request.app.state.conversations
+    if repo is None:
+        raise FeatureNotConfiguredError(
+            "Conversations are not available: set DATABASE_URL and run the migrations"
+        )
+    return ChatService(generation, repo, request.app.state.settings)
+
+
+ChatServiceDep = Annotated[ChatService, Depends(get_chat_service)]

@@ -4,13 +4,15 @@
 |---|---|---|---|---|
 | Unit | `tests/unit` | none | nothing | yes |
 | Contract | `tests/contract` | none | nothing (SDKs mocked) | yes |
-| Integration | `tests/integration` | `integration` | `docker compose up postgres qdrant redis` | not yet |
+| Integration | `tests/integration` | `integration` | PostgreSQL via `NEXUS_TEST_DATABASE_URL` (e.g. `docker compose up postgres`) | yes (service container) |
 | Live | `tests/live` | `live` | real cloud credentials, **may cost money** | never by default |
 
 ```bash
 uv run pytest                              # everything not skipped
 uv run pytest -m "not integration and not live"
-uv run pytest -m integration               # with docker compose services running
+# Integration: point at a DISPOSABLE database (the schema is dropped and re-created)
+docker compose up -d postgres
+NEXUS_TEST_DATABASE_URL=postgresql://nexus:nexus@127.0.0.1:5432/nexus uv run pytest -m integration
 NEXUS_LIVE_TESTS=1 uv run pytest -m live   # opt-in; also needs provider credentials
 ```
 
@@ -96,3 +98,20 @@ Phase 6 adds:
   real adapters through their SDK fakes. It covers generate, stream, structured output,
   capability 422 for structured, stream and image input, auth errors, and 429 on stream
   opening.
+
+Phase 7 adds:
+- Repository contract (`tests/repository/contract.py`), run against the in-memory fake
+  (`tests/fakes/memory_conversations.py`) and PostgreSQL: create and get, a full round trip of
+  every part type including tool calls with thought signatures, sequence continuation, appending
+  to a missing conversation, paging, 8 concurrent appends, and cascade delete.
+- PostgreSQL only: parts stored as JSONB, unreachable database and missing schema become 503,
+  migrations match the models, downgrade and upgrade, the chat API end to end, and concurrent
+  turns through the API.
+- History trimming (`tests/unit/test_history.py`): budgets by count and characters, whole turns
+  only, tool exchanges kept together, cost of each part type.
+- Chat routes (`tests/unit/api/test_chat_routes.py`): start and continue, history sent to the
+  provider, per-turn provider switch, model pinning and the allowlist, nothing stored after
+  provider failures (JSON, before the stream, mid-stream), capability 422, streaming events and
+  headers, paging, provider round-trip data not exposed, delete, 503 without a database or
+  during an outage, database URL validation.
+- Multi-turn chat in the API contract suite against all four adapters.

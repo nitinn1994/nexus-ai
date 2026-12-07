@@ -22,49 +22,53 @@ from app.providers.types import (
 
 MAX_TEXT_CHARS = 200_000
 MAX_MESSAGES = 200
+# 5 MiB image as base64 (4/3 expansion). Larger images should be passed by URL.
+MAX_IMAGE_BASE64_CHARS = 7_000_000
 
 
-class _In(BaseModel):
+class InputModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class TextContent(_In):
+class TextContent(InputModel):
     type: Literal["text"] = "text"
     text: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
 
 
-class ImageContent(_In):
+class ImageContent(InputModel):
     """An image by URL (provider-dependent: https, s3:// or gs://) or inline base64 data."""
 
     type: Literal["image"] = "image"
     url: str | None = Field(default=None, max_length=4096)
-    data_base64: str | None = None
+    data_base64: str | None = Field(default=None, max_length=MAX_IMAGE_BASE64_CHARS)
     media_type: Literal["image/png", "image/jpeg", "image/gif", "image/webp"] | None = None
 
 
 Content = Annotated[TextContent | ImageContent, Field(discriminator="type")]
 
 
-class InputMessage(_In):
+class InputMessage(InputModel):
     role: Literal["system", "user", "assistant"]
     content: str | list[Content] = Field(
         description="Plain text, or a list of text/image parts (images: user messages only)"
     )
 
     def to_domain(self) -> Message:
-        if isinstance(self.content, str):
-            parts: list[Part] = [TextPart(text=self.content)]
-        else:
-            parts = [
-                TextPart(text=c.text)
-                if isinstance(c, TextContent)
-                else ImagePart(url=c.url, data_base64=c.data_base64, media_type=c.media_type)
-                for c in self.content
-            ]
-        return Message(role=Role(self.role), parts=parts)
+        return Message(role=Role(self.role), parts=content_parts(self.content))
 
 
-class GenerateRequest(_In):
+def content_parts(content: str | list[TextContent | ImageContent]) -> list[Part]:
+    if isinstance(content, str):
+        return [TextPart(text=content)]
+    return [
+        TextPart(text=c.text)
+        if isinstance(c, TextContent)
+        else ImagePart(url=c.url, data_base64=c.data_base64, media_type=c.media_type)
+        for c in content
+    ]
+
+
+class GenerateRequest(InputModel):
     """Give either ``prompt`` (one user turn) or ``messages`` (a full transcript)."""
 
     prompt: str | None = Field(default=None, min_length=1, max_length=MAX_TEXT_CHARS)

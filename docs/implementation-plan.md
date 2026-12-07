@@ -1,6 +1,6 @@
 # NexusAI — Implementation Plan
 
-Status: **Approved; Phases 1–2 complete.** Last updated 2026-12-05.
+Status: **Approved; Phases 1–7 complete.** Last updated 2026-12-07.
 
 ## 1. Repository assessment
 
@@ -54,7 +54,7 @@ one commit, and **a stop for your approval**.
 | 4 | **Vertex AI** | google-genai adapter, ADC, streaming, function declarations (auto-calling off), JSON schema output, image input, `embed_content` | Mocked-client tests |
 | 5 | **Azure** | `AzureOpenAIProvider` (Entra or key), `FoundryProjectService` (list deployments/connections) | `httpx2.MockTransport` tests (see Phase 5 log); Foundry client mocked |
 | 6 | **Generation API** | `/ai/generate`, `/ai/stream` (SSE), `/ai/structured`, `/providers`, `/providers/capabilities`; per-request provider/model override (whitelisted) | API tests via `httpx.AsyncClient` + fake provider; capability contract tests run against **all four** adapters |
-| 7 | **Conversations** | Postgres models + Alembic, repositories, `/chat`, `/chat/{id}/messages` (JSON + SSE), history trimming | Repository tests on a real Postgres (docker) marked `integration` |
+| 7 ✅ | **Conversations** | Postgres models + Alembic, repositories, `/chat`, `/chat/{id}/messages` (JSON + SSE), history trimming | Repository tests on a real Postgres (docker) marked `integration` |
 | 8 | **Tool calling** | `ToolRegistry`, `ToolLoop`, 4 sample tools on a seeded catalog, chat integration | Loop tests: valid args, invalid args fed back, iteration cap, tool timeout |
 | 9 | **RAG** | Upload, extraction, chunking, embeddings, Qdrant store, `/documents/upload`, `/rag/query` with sources; optional native-RAG extensions behind flags | Chunker unit tests; Qdrant integration test; grounded answer includes sources |
 | 10 | **Agent** | LangGraph inventory assistant with `interrupt()` approval, Postgres checkpointer, `/agent/runs` endpoints | Graph tests with fake provider: approve path, reject path, resume after restart |
@@ -236,3 +236,30 @@ created), fine-tuning, audio input beyond capability flags.
   read the first event first.
 - Not in scope here: tool calling over HTTP (Phase 8, with conversations), API-key auth and
   rate limiting (Phase 11), and persisted usage and cost (Phase 11).
+
+### Phase 7: Conversations (2026-12-07)
+- Done:
+  - PostgreSQL storage: SQLAlchemy 2.1 async models, the `ConversationRepository` port and its
+    SQL implementation, Alembic migration `0001`, and `python -m app.db.migrate`
+  - `ChatService`: provider and model resolution per conversation and per turn, history
+    trimming at turn boundaries, write-only-on-success
+  - `POST /api/v1/chat`, `POST /api/v1/chat/{id}/messages` (JSON or SSE), `GET` with paging,
+    `DELETE`
+  - Shared SSE module for `/ai/stream` and chat
+  - docker compose `migrate` service; CI `integration` job with a PostgreSQL service container
+  - Inline images in requests are now capped at 5 MiB (7,000,000 base64 characters); they had no
+    limit before.
+- Verified:
+  - 344 tests pass without a database, and the 15 PostgreSQL integration tests pass against a
+    real PostgreSQL **16.2** server. Docker was unavailable, so the server came from the
+    `pgserver` wheel's bundled binaries in a scratch environment (not a project dependency).
+    Compose and CI use PostgreSQL 17, which I could not run here.
+  - The same repository contract suite runs on the in-memory fake and on PostgreSQL.
+  - The migration matches the ORM models (Alembic autogenerate comparison), and downgrades and
+    upgrades cleanly. It was also run from the built wheel installed in a clean venv, which is
+    how the Docker image runs it.
+  - A multi-turn chat contract test runs against all four real adapters through their SDK fakes:
+    the stored history is sent back in each provider's own format.
+  - ruff and strict mypy are clean.
+- Not verified: `docker compose up` and the image build (no Docker daemon here).
+- New dependencies: `sqlalchemy[asyncio]`, `psycopg[binary]`, `alembic`.

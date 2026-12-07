@@ -146,7 +146,13 @@ class Settings(_EnvSettings):
     # JSON: {"<provider>": ["<model glob>", ...]}. Empty (default): only default models.
     allowed_models: dict[ProviderName, list[str]] = Field(default_factory=dict)
 
-    database_url: SecretStr | None = None
+    database_url: SecretStr | None = None  # postgresql+psycopg://... (enables conversations)
+    database_pool_size: int = Field(default=5, ge=1, le=100)
+
+    # Conversation history sent to the model each turn (oldest whole turns are dropped first).
+    # The character budget is an approximation of tokens that works across all providers.
+    chat_history_max_messages: int = Field(default=50, ge=1, le=1000)
+    chat_history_max_chars: int = Field(default=100_000, ge=1_000, le=5_000_000)
     qdrant_url: str | None = None
     qdrant_api_key: SecretStr | None = None
     redis_url: SecretStr | None = None
@@ -223,6 +229,7 @@ class Settings(_EnvSettings):
             "ai_provider": self.ai_provider.value,
             "chat_providers": [p.value for p in self.chat_providers],
             "embedding_provider": getattr(self.embedding_provider, "value", None),
+            "database": self.database_url is not None,
         }
 
 

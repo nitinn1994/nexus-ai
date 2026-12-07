@@ -60,6 +60,19 @@ class ConfigurationError(AppError):
     code = "configuration_error"
 
 
+class FeatureNotConfiguredError(AppError):
+    """An optional feature was called but its backing service is not configured
+    (e.g. conversations without DATABASE_URL)."""
+
+    status_code = 503
+    code = "feature_not_configured"
+
+
+class DatabaseUnavailableError(AppError):
+    status_code = 503
+    code = "database_unavailable"
+
+
 # --- Provider errors (raised only by provider adapters) -------------------------------------
 
 

@@ -16,12 +16,22 @@ services:
     ports:
       - "8000:8000"
     depends_on:
-      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
       qdrant: { condition: service_started }
       redis: { condition: service_healthy }
     # volumes:
     #   - ~/.aws:/app/.aws:ro                          # AWS shared config/SSO (set AWS_CONFIG_FILE)
     #   - ~/.config/gcloud:/app/.config/gcloud:ro      # Google ADC
+
+  # Applies database migrations, then exits. The api starts only if it succeeded.
+  migrate:
+    build: .
+    command: ["python", "-m", "app.db.migrate"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://nexus:nexus@postgres:5432/nexus
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
 
   postgres:
     image: postgres:17-alpine

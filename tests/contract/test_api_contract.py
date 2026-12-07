@@ -13,6 +13,7 @@ from app.main import create_app
 from app.providers.capabilities import Capability
 from app.providers.registry import ProviderRegistry
 from tests.contract.harness import HARNESSES, ProviderHarness
+from tests.fakes.memory_conversations import MemoryConversationRepository
 from tests.sse import parse_sse
 
 ENV = {"APP_ENV": "test", "AI_PROVIDER": "openai", "OPENAI_API_KEY": "k", "OPENAI_MODEL": "m"}
@@ -28,6 +29,7 @@ def harness(request: pytest.FixtureRequest) -> ProviderHarness:
 def api(
     harness: ProviderHarness, make_settings: Callable[..., Settings]
 ) -> Callable[..., httpx.AsyncClient]:
+    repo = MemoryConversationRepository()  # shared by all clients of one test
     settings = make_settings(**ENV)
 
     def _client(
@@ -35,7 +37,7 @@ def api(
     ) -> httpx.AsyncClient:
         provider = harness.make(remove=remove, max_attempts=max_attempts)
         registry = ProviderRegistry({harness.name: provider}, default=harness.name)
-        app = create_app(settings, registry=registry, foundry=None)
+        app = create_app(settings, registry=registry, foundry=None, conversations=repo)
         return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t")
 
     return _client
@@ -136,3 +138,40 @@ async def test_rate_limit_on_stream_open_is_json_429(
     assert r.status_code == 429
     assert r.headers["content-type"] == "application/json"
     assert r.json()["error"]["provider"] == harness.name.value
+
+
+async def test_chat_multi_turn(
+    harness: ProviderHarness, api: Callable[..., httpx.AsyncClient]
+) -> None:
+    """Stored history is sent back in each provider's own format, in order."""
+    harness.add_text("Paris.", input_tokens=5, output_tokens=1)
+    harness.add_stream_text(["About 2.1 ", "million."])
+    harness.add_text("You asked about Paris.", input_tokens=9, output_tokens=5)
+    async with api() as c:
+        r = await c.post("/api/v1/chat", json={"content": "Capital of France?", "system": "Short"})
+        assert r.status_code == 201, r.text
+        cid = r.json()["conversation_id"]
+        assert r.json()["message"]["provider"] == harness.name.value
+
+        r = await c.post(
+            f"/api/v1/chat/{cid}/messages", json={"content": "Population?", "stream": True}
+        )
+        assert parse_sse(r.text)[-1][0] == "done"
+        assert harness.last_request_transcript() == [
+            ("user", "Capital of France?"),
+            ("assistant", "Paris."),
+            ("user", "Population?"),
+        ]
+
+        r = await c.post(f"/api/v1/chat/{cid}/messages", json={"content": "What did I ask?"})
+        assert r.json()["message"]["text"] == "You asked about Paris."
+        assert harness.last_request_transcript() == [
+            ("user", "Capital of France?"),
+            ("assistant", "Paris."),
+            ("user", "Population?"),
+            ("assistant", "About 2.1 million."),
+            ("user", "What did I ask?"),
+        ]
+        history = (await c.get(f"/api/v1/chat/{cid}")).json()["messages"]
+    assert [m["text"] for m in history][-2:] == ["What did I ask?", "You asked about Paris."]
+    assert history[-1]["usage"]["input_tokens"] == 9

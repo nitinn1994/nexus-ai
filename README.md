@@ -2,7 +2,7 @@
 
 A multi-cloud generative AI backend (FastAPI). It runs the same chat, structured output, tool calling, RAG and agent features on **OpenAI, Amazon Bedrock, Google Vertex AI and Azure AI**, with the provider chosen by configuration.
 
-**Status:** Phases 1–6 complete: foundation, provider core, adapters for OpenAI, Amazon Bedrock, Google Vertex AI and Azure, and the generation API (`/api/v1/ai/*`, `/api/v1/providers*`). Conversations (Postgres) come next. See the [implementation plan](docs/implementation-plan.md).
+**Status:** Phases 1–7 complete: foundation, provider core, adapters for OpenAI, Amazon Bedrock, Google Vertex AI and Azure, the generation API (`/api/v1/ai/*`, `/api/v1/providers*`) and conversations stored in PostgreSQL (`/api/v1/chat`). Tool calling comes next. See the [implementation plan](docs/implementation-plan.md).
 
 ## Quick start (local)
 
@@ -15,7 +15,14 @@ uv run uvicorn app.main:create_app --factory --reload
 curl localhost:8000/health
 ```
 
-With Docker (API + Postgres + Qdrant + Redis):
+Conversations need PostgreSQL. Start it and apply the schema once (and after each upgrade):
+
+```bash
+docker compose up -d postgres
+uv run python -m app.db.migrate
+```
+
+With Docker (API + Postgres + Qdrant + Redis; migrations run automatically first):
 
 ```bash
 cp .env.example .env
@@ -48,6 +55,21 @@ curl -s localhost:8000/api/v1/providers
 curl -s localhost:8000/api/v1/providers/capabilities
 ```
 
+Conversations (history is stored and sent back to the model each turn):
+
+```bash
+# Start one (201; the reply includes conversation_id)
+curl -s localhost:8000/api/v1/chat -H 'content-type: application/json' \
+  -d '{"content": "Plan a 3-day trip to Lisbon.", "system": "Be concise."}'
+
+# Continue it, streaming; any enabled provider can take over mid-conversation
+curl -sN localhost:8000/api/v1/chat/<conversation_id>/messages -H 'content-type: application/json' \
+  -d '{"content": "Make day 2 cheaper.", "stream": true, "provider": "vertex"}'
+
+curl -s localhost:8000/api/v1/chat/<conversation_id>          # history (paged)
+curl -s -X DELETE localhost:8000/api/v1/chat/<conversation_id>
+```
+
 Errors always use one shape: `{"error": {"code", "message", "request_id", "provider?", "details?"}}`.
 A feature the provider or model can't do returns **422 `capability_not_supported`** before any
 provider call. Upstream failures are 429 / 502 / 503 / 504, and rate limits include `Retry-After`
@@ -64,6 +86,8 @@ All configuration comes from environment variables (or `.env`). Only the provide
 | `ENABLED_PROVIDERS` | Comma list of extra chat providers selectable per request |
 | `EMBEDDING_PROVIDER` | Provider used for RAG embeddings (may differ from `AI_PROVIDER`) |
 | `ALLOWED_MODELS` | JSON of model globs clients may request per provider (default: only the configured models) |
+| `DATABASE_URL` | PostgreSQL (`postgresql+psycopg://...`); enables `/api/v1/chat` |
+| `CHAT_HISTORY_MAX_MESSAGES`, `CHAT_HISTORY_MAX_CHARS` | History budget per turn (defaults 50 messages, 100,000 characters) |
 
 Per-provider variables and how authentication works:
 
@@ -80,6 +104,7 @@ See [.env.example](.env.example) for the full list.
 
 ```bash
 uv run pytest                          # unit + contract tests (no network, no cost)
+uv run alembic revision --autogenerate -m "..."   # after changing app/db/models.py
 uv run ruff check . && uv run ruff format --check .
 uv run mypy
 ```
