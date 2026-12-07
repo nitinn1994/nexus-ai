@@ -9,7 +9,7 @@ from fastapi import APIRouter, Query, Response, status
 from fastapi.sse import EventSourceResponse
 
 from app.api import sse
-from app.api.dependencies import ChatServiceDep
+from app.api.dependencies import ChatServiceDep, ToolRegistryDep
 from app.api.errors import ErrorResponse
 from app.api.schemas.ai import DeltaEvent, UsageOut
 from app.api.schemas.chat import (
@@ -18,9 +18,12 @@ from app.api.schemas.chat import (
     ChatTurnRequest,
     ConversationOut,
     NewChatRequest,
+    ToolCallEventOut,
+    ToolResultEventOut,
 )
-from app.providers.types import TextDelta
+from app.providers.types import TextDelta, ToolCallEvent
 from app.services.chat import ChatService, PreparedTurn, TurnResult
+from app.tools.loop import ToolExecution
 
 router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
 
@@ -38,9 +41,11 @@ def _responses(json_status: int) -> dict[int | str, dict[str, object]]:
         200: {
             "content": {"text/event-stream": {}},
             "description": (
-                "When `stream` is true: server-sent events `delta` ({text}) repeated, then "
-                "`done` (conversation_id, message_id, usage, ...) once the reply is stored, "
-                "or `error`. A reply interrupted by an error or a disconnect is not stored."
+                "When `stream` is true: server-sent events `delta` ({text}), `tool_call` "
+                "({id, name, arguments}) and `tool_result` ({tool_call_id, name, is_error, "
+                "content, duration_ms}) as they happen, then `done` (conversation_id, "
+                "message_id, usage, ...) once the turn is stored, or `error`. A turn "
+                "interrupted by an error or a disconnect is not stored."
             ),
         },
         **ERRORS,
@@ -54,13 +59,13 @@ def _responses(json_status: int) -> dict[int | str, dict[str, object]]:
     responses=_responses(201),
 )
 async def start_conversation(
-    body: NewChatRequest, service: ChatServiceDep, response: Response
+    body: NewChatRequest, service: ChatServiceDep, tools: ToolRegistryDep, response: Response
 ) -> ChatResponse | EventSourceResponse:
     """Start a conversation with its first message and get the reply.
 
     The conversation is created only if the model answers; a failed first turn stores nothing.
     """
-    prepared = service.prepare_new(body.to_conversation(), body.to_turn())
+    prepared = service.prepare_new(body.to_conversation(), body.to_turn(tools))
     location = f"{router.prefix}/{prepared.conversation_id}"
     if body.stream:
         return await _stream(service, prepared)
@@ -76,10 +81,13 @@ async def start_conversation(
     responses=_responses(200),
 )
 async def send_message(
-    conversation_id: uuid.UUID, body: ChatTurnRequest, service: ChatServiceDep
+    conversation_id: uuid.UUID,
+    body: ChatTurnRequest,
+    service: ChatServiceDep,
+    tools: ToolRegistryDep,
 ) -> ChatResponse | EventSourceResponse:
     """Send a message in a conversation and get the reply. The trimmed history is included."""
-    prepared = await service.prepare_reply(conversation_id, body.to_turn())
+    prepared = await service.prepare_reply(conversation_id, body.to_turn(tools))
     if body.stream:
         return await _stream(service, prepared)
     return ChatResponse.of(await service.run(prepared))
@@ -112,9 +120,25 @@ async def _stream(service: ChatService, prepared: PreparedTurn) -> EventSourceRe
     )
 
 
-def _frame(item: TextDelta | TurnResult) -> bytes:
+def _frame(item: TextDelta | ToolCallEvent | ToolExecution | TurnResult) -> bytes:
     if isinstance(item, TextDelta):
         return sse.encode("delta", DeltaEvent(text=item.text))
+    if isinstance(item, ToolCallEvent):
+        call = item.call
+        return sse.encode(
+            "tool_call", ToolCallEventOut(id=call.id, name=call.name, arguments=call.arguments)
+        )
+    if isinstance(item, ToolExecution):
+        return sse.encode(
+            "tool_result",
+            ToolResultEventOut(
+                tool_call_id=item.result.tool_call_id,
+                name=item.result.name,
+                is_error=item.result.is_error,
+                content=item.result.content,
+                duration_ms=item.duration_ms,
+            ),
+        )
     m = item.message
     return sse.encode(
         "done",
@@ -125,7 +149,8 @@ def _frame(item: TextDelta | TurnResult) -> bytes:
             provider=m.provider,
             model=m.model,
             finish_reason=m.finish_reason,
-            usage=UsageOut.of(m.usage),
+            model_calls=item.model_calls,
+            usage=UsageOut.of(item.usage),
             response_id=item.response_id,
         ),
     )

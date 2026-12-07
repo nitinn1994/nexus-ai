@@ -1,6 +1,6 @@
 # NexusAI — Implementation Plan
 
-Status: **Approved; Phases 1–7 complete.** Last updated 2026-12-07.
+Status: **Approved; Phases 1–8 complete.** Last updated 2026-12-07.
 
 ## 1. Repository assessment
 
@@ -55,7 +55,7 @@ one commit, and **a stop for your approval**.
 | 5 | **Azure** | `AzureOpenAIProvider` (Entra or key), `FoundryProjectService` (list deployments/connections) | `httpx2.MockTransport` tests (see Phase 5 log); Foundry client mocked |
 | 6 | **Generation API** | `/ai/generate`, `/ai/stream` (SSE), `/ai/structured`, `/providers`, `/providers/capabilities`; per-request provider/model override (whitelisted) | API tests via `httpx.AsyncClient` + fake provider; capability contract tests run against **all four** adapters |
 | 7 ✅ | **Conversations** | Postgres models + Alembic, repositories, `/chat`, `/chat/{id}/messages` (JSON + SSE), history trimming | Repository tests on a real Postgres (docker) marked `integration` |
-| 8 | **Tool calling** | `ToolRegistry`, `ToolLoop`, 4 sample tools on a seeded catalog, chat integration | Loop tests: valid args, invalid args fed back, iteration cap, tool timeout |
+| 8 ✅ | **Tool calling** | `ToolRegistry`, `ToolLoop`, 4 sample tools on a seeded catalog, chat integration | Loop tests: valid args, invalid args fed back, iteration cap, tool timeout |
 | 9 | **RAG** | Upload, extraction, chunking, embeddings, Qdrant store, `/documents/upload`, `/rag/query` with sources; optional native-RAG extensions behind flags | Chunker unit tests; Qdrant integration test; grounded answer includes sources |
 | 10 | **Agent** | LangGraph inventory assistant with `interrupt()` approval, Postgres checkpointer, `/agent/runs` endpoints | Graph tests with fake provider: approve path, reject path, resume after restart |
 | 11 | **Production hardening** | Usage + cost tracking, Langfuse tracing, Redis rate limit, API-key auth, upload limits, `docs/api-reference.md`, `docs/testing.md`, provider setup guides | Full test suite green; `docker compose up` smoke test |
@@ -263,3 +263,32 @@ created), fine-tuning, audio input beyond capability flags.
   - ruff and strict mypy are clean.
 - Not verified: `docker compose up` and the image build (no Docker daemon here).
 - New dependencies: `sqlalchemy[asyncio]`, `psycopg[binary]`, `alembic`.
+
+### Phase 8: Tool calling (2026-12-07)
+- Done:
+  - `ToolRegistry`, `ToolLoop` (JSON and streaming), four read-only sample tools over a demo
+    catalog (migration `0002`, `python -m app.db.seed`, run by the compose `migrate` service)
+  - Chat integration: per-request `tools` / `tool_choice`, the whole tool exchange stored with the
+    turn, tool traces in responses, `tool_call` / `tool_result` stream events, `GET /api/v1/tools`
+  - Bedrock adapter: tool history is sent as text when a request declares no tools (Converse
+    rejects tool blocks without `toolConfig`). Found while testing follow-up turns.
+  - New settings: `TOOL_MAX_ITERATIONS`, `TOOL_TIMEOUT_SECONDS`, `TOOL_MAX_RESULT_CHARS`
+- Verified:
+  - 405 tests pass without a database, and 24 PostgreSQL integration tests pass on PostgreSQL
+    16.2 (same scratch server as Phase 7), including the catalog contract on seeded data and a
+    chat turn running tools against the real catalog.
+  - Loop tests: valid arguments, invalid arguments fed back and corrected, non-object arguments,
+    unknown tool, expected and unexpected handler errors (no leak), sensitive tool refused,
+    timeout, concurrent parallel calls, per-response call cap, truncation, iteration limit,
+    forced choice only on the first call, stream event order, summed usage.
+  - API contract: a tool round trip (JSON and SSE) on all four real adapters through their SDK
+    fakes, then a follow-up turn replaying the exchange from storage. The Gemini thought
+    signature is sent back on later model calls and turns, and never returned by the API.
+  - ruff and strict mypy are clean.
+  - Smoke test on a real uvicorn process with a migrated and seeded PostgreSQL and a local
+    stand-in for the OpenAI API that requests `check_inventory`: JSON and SSE turns return the
+    real stock (17) after 2 model calls, with `tool_call`, `tool_result`, `delta`, `done` events.
+- Not verified (needs credentials): real models choosing and calling the tools, and each
+  provider accepting tool history in a request without tool declarations. The opt-in live test
+  `test_tool_loop_then_follow_up_without_tools` checks both on each provider.
+- No new dependencies.

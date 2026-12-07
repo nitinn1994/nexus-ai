@@ -15,4 +15,16 @@ Status: **Planning baseline.** "SDK surface" means the parameter or method exist
 | Auth | API key | IAM (default credential chain) | ADC / service account | Entra ID (`DefaultAzureCredential`), key fallback |
 | Async SDK | Native | No (thread bridge) | Native (`client.aio`) | Native |
 
+Tool history differences (handled in the adapters, Phase 8):
+
+- **Bedrock:** Converse rejects `toolUse`/`toolResult` blocks unless the request has a
+  `toolConfig`. When a later turn declares no tools, the adapter sends the earlier tool exchange
+  as text (`[Called tool ...]`, `[Tool ... result: ...]`).
+- **Vertex AI:** function calls must be sent back with their thought signatures. They are stored
+  in `ToolCallPart.provider_data` and replayed from the database.
+- **OpenAI / Azure:** function call items are replayed as is.
+
+Whether every provider accepts a tool exchange in the history of a request that declares no
+tools is checked only by the opt-in live test `test_tool_loop_then_follow_up_without_tools`.
+
 Capabilities in the app are resolved per **provider and model**: a provider baseline plus model overrides from config. A request that needs a missing capability returns HTTP 422 `capability_not_supported`.

@@ -115,3 +115,19 @@ Phase 7 adds:
   headers, paging, provider round-trip data not exposed, delete, 503 without a database or
   during an outage, database URL validation.
 - Multi-turn chat in the API contract suite against all four adapters.
+
+Phase 8 adds:
+- Tool loop (`tests/unit/tools/test_loop.py`) with small in-test tools: every failure path is fed
+  back to the model, concurrency, limits, truncation, forced choice, streaming order.
+- Registry and portable schemas; the four sample tools on the in-memory catalog (exact Decimal
+  totals and tax rounding, validation, unknown SKUs and orders).
+- Catalog contract (`tests/repository/catalog_contract.py`) on the in-memory fake and on seeded
+  PostgreSQL; seed idempotency.
+- Chat with tools (`tests/unit/api/test_chat_tools.py`): stored exchange, replay in later turns,
+  traces and usage, stream events, `tool_choice` validation, unknown tools, providers without tool
+  calling, iteration limit (JSON and mid-stream).
+- API contract: tool round trip on all four adapters (JSON and SSE) plus the follow-up turn, and
+  the Vertex thought signature surviving storage.
+- Bedrock: tool history as text when no tools are declared.
+- Live (opt-in): `test_tool_loop_then_follow_up_without_tools` for each provider.
+- The in-memory conversation fake now round-trips messages through JSON, like the JSONB column.

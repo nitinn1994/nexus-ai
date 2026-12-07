@@ -68,7 +68,7 @@ def build_params(
     output_schema: tuple[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Keyword arguments for ``client.converse`` / ``client.converse_stream``."""
-    system, messages = to_converse_messages(request.messages)
+    system, messages = to_converse_messages(request.messages, tools_declared=bool(request.tools))
     params: dict[str, Any] = {"modelId": model, "messages": messages}
     if system:
         params["system"] = system
@@ -137,12 +137,17 @@ def _tool_choice(request: GenerationRequest) -> dict[str, Any] | None:
 
 
 def to_converse_messages(
-    messages: list[Message],
+    messages: list[Message], *, tools_declared: bool = True
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Return (system blocks, conversation messages).
 
     Converse expects alternating user/assistant turns and carries tool results inside a *user*
     message, so consecutive messages that map to the same role are merged.
+
+    Converse rejects ``toolUse``/``toolResult`` blocks unless the request has a ``toolConfig``.
+    When the history holds an earlier tool exchange but this request declares no tools (e.g. a
+    later chat turn without tools), the exchange is sent as text instead, so the model still
+    sees what was called and what it returned.
     """
     system: list[dict[str, Any]] = []
     out: list[dict[str, Any]] = []
@@ -155,11 +160,13 @@ def to_converse_messages(
             case Role.USER:
                 role, content = "user", [_user_block(p) for p in message.parts]
             case Role.ASSISTANT:
-                role, content = "assistant", _assistant_blocks(message)
+                role, content = "assistant", _assistant_blocks(message, tools_declared)
             case Role.TOOL:
                 role = "user"
                 content = [
-                    _tool_result_block(p) for p in message.parts if isinstance(p, ToolResultPart)
+                    _tool_result_block(p) if tools_declared else {"text": _result_as_text(p)}
+                    for p in message.parts
+                    if isinstance(p, ToolResultPart)
                 ]
         if not content:
             continue
@@ -207,11 +214,14 @@ def _format_from_name(uri: str) -> str:
     return fmt
 
 
-def _assistant_blocks(message: Message) -> list[dict[str, Any]]:
+def _assistant_blocks(message: Message, tools_declared: bool) -> list[dict[str, Any]]:
     blocks: list[dict[str, Any]] = []
     for part in message.parts:
         if isinstance(part, TextPart) and part.text:
             blocks.append({"text": part.text})
+        elif isinstance(part, ToolCallPart) and not tools_declared:
+            args = part.raw_arguments or json.dumps(part.arguments, ensure_ascii=False)
+            blocks.append({"text": f"[Called tool {part.name} (id {part.id}) with {args}]"})
         elif isinstance(part, ToolCallPart):
             # Converse needs a JSON object. Unparseable arguments (raw_arguments) are sent as {}:
             # the tool result that follows already tells the model what went wrong.
@@ -219,6 +229,11 @@ def _assistant_blocks(message: Message) -> list[dict[str, Any]]:
                 {"toolUse": {"toolUseId": part.id, "name": part.name, "input": part.arguments}}
             )
     return blocks
+
+
+def _result_as_text(part: ToolResultPart) -> str:
+    label = "error" if part.is_error else "result"
+    return f"[Tool {part.name} (id {part.tool_call_id}) {label}: {part.content}]"
 
 
 def _tool_result_block(part: ToolResultPart) -> dict[str, Any]:

@@ -2,7 +2,7 @@
 
 A multi-cloud generative AI backend (FastAPI). It runs the same chat, structured output, tool calling, RAG and agent features on **OpenAI, Amazon Bedrock, Google Vertex AI and Azure AI**, with the provider chosen by configuration.
 
-**Status:** Phases 1–7 complete: foundation, provider core, adapters for OpenAI, Amazon Bedrock, Google Vertex AI and Azure, the generation API (`/api/v1/ai/*`, `/api/v1/providers*`) and conversations stored in PostgreSQL (`/api/v1/chat`). Tool calling comes next. See the [implementation plan](docs/implementation-plan.md).
+**Status:** Phases 1–7 complete: foundation, provider core, adapters for OpenAI, Amazon Bedrock, Google Vertex AI and Azure, the generation API (`/api/v1/ai/*`, `/api/v1/providers*`) conversations stored in PostgreSQL (`/api/v1/chat`) and tool calling in chat (`/api/v1/tools`). RAG comes next. See the [implementation plan](docs/implementation-plan.md).
 
 ## Quick start (local)
 
@@ -20,6 +20,7 @@ Conversations need PostgreSQL. Start it and apply the schema once (and after eac
 ```bash
 docker compose up -d postgres
 uv run python -m app.db.migrate
+uv run python -m app.db.seed      # fictional demo catalog for the sample tools
 ```
 
 With Docker (API + Postgres + Qdrant + Redis; migrations run automatically first):
@@ -66,6 +67,11 @@ curl -s localhost:8000/api/v1/chat -H 'content-type: application/json' \
 curl -sN localhost:8000/api/v1/chat/<conversation_id>/messages -H 'content-type: application/json' \
   -d '{"content": "Make day 2 cheaper.", "stream": true, "provider": "vertex"}'
 
+# Let the model call tools (list them: GET /api/v1/tools); the app runs them and stores the exchange
+curl -s localhost:8000/api/v1/chat -H 'content-type: application/json' \
+  -d '{"content": "Is the 2-person tent in stock, and what do 2 of them cost with 8% tax?",
+       "tools": ["search_products", "check_inventory", "calculate_total"]}'
+
 curl -s localhost:8000/api/v1/chat/<conversation_id>          # history (paged)
 curl -s -X DELETE localhost:8000/api/v1/chat/<conversation_id>
 ```
@@ -88,6 +94,7 @@ All configuration comes from environment variables (or `.env`). Only the provide
 | `ALLOWED_MODELS` | JSON of model globs clients may request per provider (default: only the configured models) |
 | `DATABASE_URL` | PostgreSQL (`postgresql+psycopg://...`); enables `/api/v1/chat` |
 | `CHAT_HISTORY_MAX_MESSAGES`, `CHAT_HISTORY_MAX_CHARS` | History budget per turn (defaults 50 messages, 100,000 characters) |
+| `TOOL_MAX_ITERATIONS`, `TOOL_TIMEOUT_SECONDS`, `TOOL_MAX_RESULT_CHARS` | Tool loop limits (defaults 5 model calls per turn, 10 s per tool, 20,000 characters per result) |
 
 Per-provider variables and how authentication works:
 

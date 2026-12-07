@@ -5,6 +5,9 @@ selected provider, and stores the user message and the reply together, in one tr
 only after the model answered. A failed turn therefore leaves nothing behind and can simply be
 retried. A new conversation is created the same way, with its first turn.
 
+With tools, a turn can take several model calls (ADR-0003, ``app/tools/loop.py``); every
+assistant and tool message of the turn is stored with it.
+
 Concurrent turns on the same conversation are both stored, in completion order; neither sees
 the other's messages in its prompt.
 """
@@ -14,20 +17,17 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from typing import Any
 
 from app.core.config import ProviderName, Settings
 from app.core.exceptions import NotFoundError
 from app.providers.types import (
     GenerationRequest,
-    GenerationResult,
     Message,
-    Part,
-    Role,
-    StreamEnd,
     TextDelta,
-    TextPart,
     ToolCallEvent,
-    ToolCallPart,
+    ToolChoice,
+    Usage,
 )
 from app.repositories.conversations import (
     Conversation,
@@ -38,6 +38,8 @@ from app.repositories.conversations import (
 )
 from app.services.generation import GenerationService, Target
 from app.services.history import trim_history
+from app.tools.loop import LoopResult, LoopSettings, ToolExecution, ToolLoop
+from app.tools.registry import Tool
 
 
 @dataclass(frozen=True)
@@ -47,6 +49,8 @@ class TurnInput:
     model: str | None = None
     temperature: float | None = None
     max_output_tokens: int | None = None
+    tools: tuple[Tool[Any], ...] = ()
+    tool_choice: ToolChoice | None = None
 
 
 @dataclass(frozen=True)
@@ -63,15 +67,18 @@ class PreparedTurn:
     new_conversation: NewConversation | None  # set when this turn creates the conversation
     target: Target
     request: GenerationRequest
-    user_message: Message
+    turn: TurnInput
 
 
 @dataclass(frozen=True)
 class TurnResult:
     conversation: Conversation | None  # set for a new conversation
     conversation_id: uuid.UUID
-    message: StoredMessage  # the stored assistant reply
+    message: StoredMessage  # the stored final assistant reply
     response_id: str | None
+    executions: list[ToolExecution]
+    model_calls: int
+    usage: Usage | None  # summed over all model calls of the turn
 
 
 class ChatService:
@@ -81,6 +88,14 @@ class ChatService:
         self._generation = generation
         self._repo = repo
         self._settings = settings
+        self._loop = ToolLoop(
+            generation,
+            LoopSettings(
+                max_iterations=settings.tool_max_iterations,
+                timeout_seconds=settings.tool_timeout_seconds,
+                max_result_chars=settings.tool_max_result_chars,
+            ),
+        )
 
     # --- preparation (raises before any provider call) ----------------------------------
 
@@ -98,7 +113,7 @@ class ChatService:
             new_conversation=new,
             target=target,
             request=self._request(new.system_prompt, [], turn),
-            user_message=turn.message,
+            turn=turn,
         )
 
     async def prepare_reply(self, conversation_id: uuid.UUID, turn: TurnInput) -> PreparedTurn:
@@ -125,7 +140,7 @@ class ChatService:
             new_conversation=None,
             target=target,
             request=self._request(conversation.system_prompt, history, turn),
-            user_message=turn.message,
+            turn=turn,
         )
 
     @staticmethod
@@ -141,46 +156,30 @@ class ChatService:
     # --- execution ----------------------------------------------------------------------
 
     async def run(self, prepared: PreparedTurn) -> TurnResult:
-        result = await self._generation.generate(prepared.target, prepared.request)
+        result = await self._loop.run(
+            prepared.target, prepared.request, prepared.turn.tools, prepared.turn.tool_choice
+        )
         return await self._save(prepared, result)
 
-    async def stream(self, prepared: PreparedTurn) -> AsyncIterator[TextDelta | TurnResult]:
-        """Text deltas while the model answers, then the stored ``TurnResult`` (last item).
+    async def stream(
+        self, prepared: PreparedTurn
+    ) -> AsyncIterator[TextDelta | ToolCallEvent | ToolExecution | TurnResult]:
+        """Text deltas and tool events while the turn runs, then the stored ``TurnResult``.
 
-        The reply is stored only once the stream completed. If the client disconnects or the
-        provider fails mid-stream, nothing is stored.
+        The turn is stored only once it completed. If the client disconnects or the provider
+        fails mid-way, nothing is stored (tool calls already run are not undone; the sample
+        tools are read-only, and sensitive tools are not available in chat).
         """
-        text: list[str] = []
-        calls: list[ToolCallPart] = []
-        async for event in self._generation.stream(prepared.target, prepared.request):
-            if isinstance(event, TextDelta):
-                text.append(event.text)
-                yield event
-            elif isinstance(event, ToolCallEvent):
-                calls.append(event.call)
-            elif isinstance(event, StreamEnd):
-                parts: list[Part] = [TextPart(text="".join(text))] if text or not calls else []
-                result = GenerationResult(
-                    provider=event.provider,
-                    model=event.model,
-                    message=Message(role=Role.ASSISTANT, parts=[*parts, *calls]),
-                    finish_reason=event.finish_reason,
-                    usage=event.usage,
-                    response_id=event.response_id,
-                )
-                yield await self._save(prepared, result)
+        async for item in self._loop.stream(
+            prepared.target, prepared.request, prepared.turn.tools, prepared.turn.tool_choice
+        ):
+            if isinstance(item, LoopResult):
+                yield await self._save(prepared, item)
+            else:
+                yield item
 
-    async def _save(self, prepared: PreparedTurn, result: GenerationResult) -> TurnResult:
-        messages = [
-            NewMessage(message=prepared.user_message),
-            NewMessage(
-                message=result.message,
-                provider=result.provider,
-                model=result.model,
-                finish_reason=result.finish_reason,
-                usage=result.usage,
-            ),
-        ]
+    async def _save(self, prepared: PreparedTurn, result: LoopResult) -> TurnResult:
+        messages = [NewMessage(message=prepared.turn.message), *result.messages]
         conversation: Conversation | None = None
         if prepared.new_conversation is not None:
             conversation, stored = await self._repo.create(prepared.new_conversation, messages)
@@ -190,7 +189,10 @@ class ChatService:
             conversation=conversation,
             conversation_id=prepared.conversation_id,
             message=stored[-1],
-            response_id=result.response_id,
+            response_id=result.final.response_id,
+            executions=result.executions,
+            model_calls=result.model_calls,
+            usage=result.usage,
         )
 
     # --- reads --------------------------------------------------------------------------

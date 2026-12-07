@@ -153,6 +153,11 @@ class Settings(_EnvSettings):
     # The character budget is an approximation of tokens that works across all providers.
     chat_history_max_messages: int = Field(default=50, ge=1, le=1000)
     chat_history_max_chars: int = Field(default=100_000, ge=1_000, le=5_000_000)
+
+    # Tool calling: model calls per turn, time per tool call, and result size sent to the model.
+    tool_max_iterations: int = Field(default=5, ge=1, le=20)
+    tool_timeout_seconds: float = Field(default=10.0, gt=0, le=120)
+    tool_max_result_chars: int = Field(default=20_000, ge=500, le=500_000)
     qdrant_url: str | None = None
     qdrant_api_key: SecretStr | None = None
     redis_url: SecretStr | None = None

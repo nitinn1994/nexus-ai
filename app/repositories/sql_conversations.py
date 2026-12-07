@@ -9,13 +9,10 @@ from typing import Any
 
 from pydantic import TypeAdapter
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError, ProgrammingError
-from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import ProviderName
-from app.core.exceptions import DatabaseUnavailableError, NotFoundError
-from app.core.logging import get_logger
+from app.core.exceptions import NotFoundError
 from app.db.models import ConversationRow, MessageRow
 from app.providers.types import FinishReason, Message, Part, Role, Usage
 from app.repositories.conversations import (
@@ -24,8 +21,8 @@ from app.repositories.conversations import (
     NewMessage,
     StoredMessage,
 )
+from app.repositories.db_errors import translate_db_errors
 
-log = get_logger(__name__)
 _PARTS = TypeAdapter(list[Part])
 
 
@@ -36,17 +33,8 @@ class SqlConversationRepository:
     @asynccontextmanager
     async def _session(self) -> AsyncIterator[AsyncSession]:
         """A session whose transaction commits on success; DB outages become 503 errors."""
-        try:
-            async with self._sessions() as session, session.begin():
-                yield session
-        except (OperationalError, InterfaceError, PoolTimeoutError) as exc:
-            log.warning("database_unavailable", error_type=type(exc).__name__)
-            raise DatabaseUnavailableError("The database is unavailable") from None
-        except ProgrammingError as exc:
-            if _sqlstate(exc) == "42P01":  # undefined_table: migrations were not run
-                log.error("database_schema_missing", hint="run: python -m app.db.migrate")
-                raise DatabaseUnavailableError("The database schema is not initialized") from None
-            raise
+        async with translate_db_errors(), self._sessions() as session, session.begin():
+            yield session
 
     async def create(
         self, conversation: NewConversation, messages: Sequence[NewMessage]
@@ -114,11 +102,6 @@ class SqlConversationRepository:
                 .returning(ConversationRow.id)
             )
             return result.scalar_one_or_none() is not None
-
-
-def _sqlstate(exc: DBAPIError) -> str | None:
-    state: str | None = getattr(exc.orig, "sqlstate", None)
-    return state
 
 
 def _message_row(conversation_id: uuid.UUID, seq: int, new: NewMessage) -> MessageRow:

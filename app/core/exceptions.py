@@ -88,6 +88,12 @@ class ModelOutputError(ProviderError):
     code = "invalid_model_output"
 
 
+class ToolLoopLimitError(ModelOutputError):
+    """The model kept calling tools past the configured iteration limit."""
+
+    code = "tool_iteration_limit"
+
+
 class ProviderAuthError(ProviderError):
     """Credentials missing, invalid or lacking permission. 502: it is our upstream that failed,
     not the caller's authentication."""

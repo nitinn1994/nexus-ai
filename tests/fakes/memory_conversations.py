@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from app.core.exceptions import NotFoundError
+from app.providers.types import Message
 from app.repositories.conversations import (
     Conversation,
     NewConversation,
@@ -33,7 +34,8 @@ class MemoryConversationRepository:
     def _store(self, conversation_id: uuid.UUID, seq: int, new: NewMessage) -> StoredMessage:
         stored = StoredMessage(
             **new.model_dump(exclude={"message"}),
-            message=new.message,
+            # Round-trip through JSON like the JSONB column, so provider_data etc. must survive.
+            message=Message.model_validate(new.message.model_dump(mode="json")),
             id=self._next_id,
             conversation_id=conversation_id,
             seq=seq,

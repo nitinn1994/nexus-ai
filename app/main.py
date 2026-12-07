@@ -13,14 +13,18 @@ from fastapi import FastAPI
 from app import __version__
 from app.api.errors import register_error_handlers
 from app.api.middleware import RequestContextMiddleware
-from app.api.routes import ai, chat, health, providers
+from app.api.routes import ai, chat, health, providers, tools
 from app.core.config import Settings, load_settings
 from app.core.logging import configure_logging, get_logger
 from app.db.engine import Database
 from app.providers.azure.foundry import FoundryProjectService, create_foundry_service
 from app.providers.registry import ProviderRegistry
+from app.repositories.catalog import CatalogRepository
 from app.repositories.conversations import ConversationRepository
+from app.repositories.sql_catalog import SqlCatalogRepository
 from app.repositories.sql_conversations import SqlConversationRepository
+from app.tools.catalog_tools import catalog_tools
+from app.tools.registry import ToolRegistry
 
 
 def create_app(
@@ -29,6 +33,7 @@ def create_app(
     registry: ProviderRegistry | None = None,
     foundry: FoundryProjectService | None = None,
     conversations: ConversationRepository | None = None,
+    catalog: CatalogRepository | None = None,
 ) -> FastAPI:
     settings = settings or load_settings()
     configure_logging(settings.log_level, json=settings.use_json_logs)
@@ -39,11 +44,14 @@ def create_app(
     # Conversations need PostgreSQL; without DATABASE_URL the chat endpoints return 503.
     # Creating the engine does not connect, so startup does not depend on the database.
     database: Database | None = None
-    if conversations is None and settings.database_url is not None:
+    if (conversations is None or catalog is None) and settings.database_url is not None:
         database = Database(
             settings.database_url.get_secret_value(), pool_size=settings.database_pool_size
         )
-        conversations = SqlConversationRepository(database.sessions)
+        conversations = conversations or SqlConversationRepository(database.sessions)
+        catalog = catalog or SqlCatalogRepository(database.sessions)
+    # The sample tools read the demo catalog, so they exist only with a database.
+    tool_registry = ToolRegistry(catalog_tools(catalog) if catalog is not None else [])
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -67,10 +75,12 @@ def create_app(
     app.state.registry = registry
     app.state.foundry = foundry
     app.state.conversations = conversations
+    app.state.tools = tool_registry
     app.add_middleware(RequestContextMiddleware)
     register_error_handlers(app)
     app.include_router(health.router)
     app.include_router(ai.router)
     app.include_router(providers.router)
     app.include_router(chat.router)
+    app.include_router(tools.router)
     return app

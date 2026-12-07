@@ -23,10 +23,11 @@ services:
     #   - ~/.aws:/app/.aws:ro                          # AWS shared config/SSO (set AWS_CONFIG_FILE)
     #   - ~/.config/gcloud:/app/.config/gcloud:ro      # Google ADC
 
-  # Applies database migrations, then exits. The api starts only if it succeeded.
+  # Applies database migrations and seeds the fictional demo catalog (idempotent), then exits.
+  # The api starts only if it succeeded.
   migrate:
     build: .
-    command: ["python", "-m", "app.db.migrate"]
+    command: ["sh", "-c", "python -m app.db.migrate && python -m app.db.seed"]
     environment:
       DATABASE_URL: postgresql+psycopg://nexus:nexus@postgres:5432/nexus
     depends_on:

@@ -177,6 +177,49 @@ async def test_tool_choice_mapping(
     assert server.bodies[-1]["toolConfig"]["toolChoice"] == expected
 
 
+async def test_tool_history_without_tools_is_sent_as_text(server: br.FakeBedrock) -> None:
+    """Converse rejects toolUse/toolResult blocks without a toolConfig (ValidationException),
+    so a later turn that declares no tools sends the earlier exchange as text."""
+    server.add_json(br.converse([{"text": "ok"}]))
+    history = [
+        Message.user("Stock?"),
+        Message(
+            role=Role.ASSISTANT,
+            parts=[
+                TextPart(text="Checking."),
+                ToolCallPart(id="t1", name="lookup", arguments={"sku": "A"}),
+            ],
+        ),
+        Message(
+            role=Role.TOOL,
+            parts=[ToolResultPart(tool_call_id="t1", name="lookup", content='{"qty": 3}')],
+        ),
+        Message.assistant("3 left."),
+        Message.user("Thanks"),
+    ]
+    await make_provider(server).generate(ask(*history))
+    body = server.bodies[-1]
+    assert "toolConfig" not in body
+    assert body["messages"] == [
+        {"role": "user", "content": [{"text": "Stock?"}]},
+        {
+            "role": "assistant",
+            "content": [
+                {"text": "Checking."},
+                {"text": '[Called tool lookup (id t1) with {"sku": "A"}]'},
+            ],
+        },
+        {"role": "user", "content": [{"text": '[Tool lookup (id t1) result: {"qty": 3}]'}]},
+        {"role": "assistant", "content": [{"text": "3 left."}]},
+        {"role": "user", "content": [{"text": "Thanks"}]},
+    ]
+    # With tools declared, the same history uses native blocks.
+    server.add_json(br.converse([{"text": "ok"}]))
+    await make_provider(server).generate(ask(*history, tools=[TOOL]))
+    blocks = [b for m in server.bodies[-1]["messages"] for b in m["content"]]
+    assert any("toolUse" in b for b in blocks) and any("toolResult" in b for b in blocks)
+
+
 async def test_tool_choice_none_is_rejected_not_dropped(server: br.FakeBedrock) -> None:
     with pytest.raises(CapabilityNotSupportedError, match="tool_choice 'none'"):
         await make_provider(server).generate(ask(tools=[TOOL], tool_choice="none"))

@@ -118,3 +118,9 @@ async def test_foundry_lists_deployments(monkeypatch: pytest.MonkeyPatch) -> Non
         assert all(d.name for d in deployments)
     finally:
         await service.aclose()
+
+
+async def test_tool_loop_then_follow_up_without_tools(chat: ChatProvider) -> None:
+    from tests.live.tool_loop_check import check_tool_loop_and_follow_up
+
+    await check_tool_loop_and_follow_up(chat)

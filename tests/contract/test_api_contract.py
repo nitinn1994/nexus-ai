@@ -13,6 +13,7 @@ from app.main import create_app
 from app.providers.capabilities import Capability
 from app.providers.registry import ProviderRegistry
 from tests.contract.harness import HARNESSES, ProviderHarness
+from tests.fakes.memory_catalog import MemoryCatalogRepository
 from tests.fakes.memory_conversations import MemoryConversationRepository
 from tests.sse import parse_sse
 
@@ -37,7 +38,13 @@ def api(
     ) -> httpx.AsyncClient:
         provider = harness.make(remove=remove, max_attempts=max_attempts)
         registry = ProviderRegistry({harness.name: provider}, default=harness.name)
-        app = create_app(settings, registry=registry, foundry=None, conversations=repo)
+        app = create_app(
+            settings,
+            registry=registry,
+            foundry=None,
+            conversations=repo,
+            catalog=MemoryCatalogRepository(),
+        )
         return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t")
 
     return _client
@@ -175,3 +182,87 @@ async def test_chat_multi_turn(
         history = (await c.get(f"/api/v1/chat/{cid}")).json()["messages"]
     assert [m["text"] for m in history][-2:] == ["What did I ask?", "You asked about Paris."]
     assert history[-1]["usage"]["input_tokens"] == 9
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["json", "sse"])
+async def test_chat_tool_round_trip(
+    harness: ProviderHarness, api: Callable[..., httpx.AsyncClient], stream: bool
+) -> None:
+    """A real tool result reaches each provider in its own format, and stays in the history."""
+    if stream:
+        harness.add_stream_tool_call("call_7", "check_inventory", {"sku": "TENT-2P"})
+        harness.add_stream_text(["17 ", "in stock."])
+    else:
+        harness.add_tool_call("call_7", "check_inventory", {"sku": "TENT-2P"})
+        harness.add_text("17 in stock.", input_tokens=20, output_tokens=4)
+    harness.add_text("You're welcome.", input_tokens=30, output_tokens=3)
+    async with api() as c:
+        r = await c.post(
+            "/api/v1/chat",
+            json={"content": "Tent stock?", "tools": ["check_inventory"], "stream": stream},
+        )
+        assert r.status_code in (200, 201), r.text
+        if stream:
+            events = parse_sse(r.text)
+            assert [e for e, _ in events].count("tool_result") == 1
+            assert events[-1][0] == "done"
+            cid = events[-1][1]["conversation_id"]
+        else:
+            assert r.json()["message"]["text"] == "17 in stock."
+            assert r.json()["tool_calls"][0]["is_error"] is False
+            cid = r.json()["conversation_id"]
+
+        call_id, name, content = harness.last_request_tool_exchange()
+        assert name == "check_inventory"
+        assert json.loads(content)["total_available"] == 17
+
+        # Next turn (no tools): the stored exchange is sent back from the database. (Bedrock
+        # sends it as text when no tools are declared, so check the content arrived.)
+        r = await c.post(f"/api/v1/chat/{cid}/messages", json={"content": "Thanks"})
+        assert r.status_code == 200, r.text
+        assert harness.last_request_contains(content)
+        assert harness.last_request_contains(call_id)
+
+
+async def test_vertex_thought_signature_survives_storage(
+    make_settings: Callable[..., Settings],
+) -> None:
+    """Gemini requires the thought signature of a function call to be sent back unchanged in
+    later requests. It is stored with the message and replayed from the database."""
+    import base64
+
+    from tests.contract.harness import VertexHarness
+    from tests.fakes import vertex_server as vx
+
+    signature = base64.b64encode(b"opaque-signature-bytes").decode()
+    harness = VertexHarness()
+    harness.server.add_json(
+        vx.response(
+            [vx.function_call("check_inventory", {"sku": "TENT-2P"}, "fc1", signature=signature)]
+        )
+    )
+    harness.add_text("17 in stock.", input_tokens=1, output_tokens=1)
+    harness.add_text("Here you go.", input_tokens=1, output_tokens=1)
+    registry = ProviderRegistry({harness.name: harness.make()}, default=harness.name)
+    app = create_app(
+        make_settings(**ENV),
+        registry=registry,
+        conversations=MemoryConversationRepository(),
+        catalog=MemoryCatalogRepository(),
+    )
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        r = await c.post("/api/v1/chat", json={"content": "Stock?", "tools": ["check_inventory"]})
+        assert r.status_code == 201, r.text
+        cid = r.json()["conversation_id"]
+        r = await c.post(
+            f"/api/v1/chat/{cid}/messages",
+            json={"content": "And the price?", "tools": ["check_inventory"]},
+        )
+        assert r.status_code == 200, r.text
+        history = (await c.get(f"/api/v1/chat/{cid}")).text
+
+    for body in (harness.server.bodies[1], harness.server.bodies[2]):  # same turn, next turn
+        parts = [p for content in body["contents"] for p in content["parts"]]
+        call = next(p for p in parts if "functionCall" in p)
+        assert call["thoughtSignature"] == signature
+    assert signature not in history  # never exposed by the API

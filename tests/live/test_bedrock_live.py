@@ -104,3 +104,9 @@ async def test_embeddings(monkeypatch: pytest.MonkeyPatch) -> None:
         assert len(result.vectors[0]) > 0
     finally:
         await registry.aclose()
+
+
+async def test_tool_loop_then_follow_up_without_tools(chat: ChatProvider) -> None:
+    from tests.live.tool_loop_check import check_tool_loop_and_follow_up
+
+    await check_tool_loop_and_follow_up(chat)

@@ -1,6 +1,6 @@
 # NexusAI — Architecture
 
-Status: **Accepted.** Foundation, provider core, all four provider adapters, the generation API and conversations implemented (Phases 1–7). Last updated 2026-12-07.
+Status: **Accepted.** Foundation, provider core, all four provider adapters, the generation API and conversations and tool calling implemented (Phases 1–8). Last updated 2026-12-07.
 
 ## 1. Goal
 
@@ -234,6 +234,23 @@ Implemented in Phase 7 (details and trade-offs in ADR-0002):
 
 Sample tools (`get_order_status`, `search_products`, `check_inventory`, `calculate_total`) use a
 seeded Postgres catalog/inventory, so the tool results are real database reads.
+
+Implemented in Phase 8 (details and trade-offs in ADR-0003):
+
+- **Code:** `app/tools/registry.py` (`Tool`, `ToolRegistry`, `ToolError`, portable schemas),
+  `app/tools/loop.py` (`ToolLoop.run` / `.stream`), `app/tools/catalog_tools.py` (the four
+  read-only sample tools), `app/repositories/catalog.py` + `sql_catalog.py`, migration `0002`
+  (products, inventory, orders, order_items) and `python -m app.db.seed` (fictional data,
+  idempotent).
+- **Chat:** every turn runs through the loop. `tools` (names) and `tool_choice` are per request.
+  All assistant and tool messages of a turn are stored together, after the turn completes. The
+  JSON response adds `tool_calls` (id, name, arguments, is_error, result, duration), `model_calls`
+  and `usage` summed over the turn. The stream adds `tool_call` and `tool_result` events.
+- **`GET /api/v1/tools`:** names, descriptions, argument schemas and the `sensitive` flag. Empty
+  without a database, because the sample tools read the catalog.
+- **Provider differences** in replaying tool history are handled by the adapters (see
+  `provider-comparison.md`).
+- **Order lookup is not scoped to a customer.** Acceptable for the fictional demo data only.
 
 ## 8. RAG (provider-independent)
 

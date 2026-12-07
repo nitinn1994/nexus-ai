@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from app.api.schemas.ai import (
     MAX_TEXT_CHARS,
@@ -23,14 +23,22 @@ from app.providers.types import (
     FinishReason,
     ImagePart,
     Message,
+    NamedToolChoice,
     Part,
     Role,
     TextPart,
     ToolCallPart,
+    ToolChoice,
     ToolResultPart,
 )
 from app.repositories.conversations import Conversation, StoredMessage
 from app.services.chat import NewConversationInput, TurnInput, TurnResult
+from app.tools.loop import ToolExecution
+from app.tools.registry import ToolRegistry
+
+
+class NamedToolChoiceIn(InputModel):
+    name: str = Field(max_length=64)
 
 
 class ChatTurnRequest(InputModel):
@@ -49,8 +57,27 @@ class ChatTurnRequest(InputModel):
     temperature: float | None = Field(default=None, ge=0, le=2)
     max_output_tokens: int | None = Field(default=None, gt=0, le=128_000)
     stream: bool = Field(default=False, description="Reply as server-sent events")
+    tools: list[str] = Field(
+        default_factory=list,
+        max_length=16,
+        description="Tools the model may call this turn (see GET /api/v1/tools)",
+    )
+    tool_choice: Literal["auto", "none", "required"] | NamedToolChoiceIn | None = Field(
+        default=None,
+        description="Default auto. 'required' or a named tool applies to the first model call",
+    )
 
-    def to_turn(self) -> TurnInput:
+    @model_validator(mode="after")
+    def _tool_choice_needs_tools(self) -> ChatTurnRequest:
+        if self.tool_choice is not None and not self.tools:
+            raise ValueError("'tool_choice' needs 'tools'")
+        if isinstance(self.tool_choice, NamedToolChoiceIn) and self.tool_choice.name not in (
+            self.tools
+        ):
+            raise ValueError("'tool_choice' names a tool that is not in 'tools'")
+        return self
+
+    def to_turn(self, registry: ToolRegistry) -> TurnInput:
         if isinstance(self.content, str) and not self.content.strip():
             raise InvalidRequestError("Message content must not be empty")
         try:
@@ -60,12 +87,19 @@ class ChatTurnRequest(InputModel):
                 "Invalid message content",
                 details={"errors": [e["msg"] for e in exc.errors(include_url=False)]},
             ) from None
+        choice: ToolChoice | None = (
+            NamedToolChoice(name=self.tool_choice.name)
+            if isinstance(self.tool_choice, NamedToolChoiceIn)
+            else self.tool_choice
+        )
         return TurnInput(
             message=message,
             provider=self.provider,
             model=self.model,
             temperature=self.temperature,
             max_output_tokens=self.max_output_tokens,
+            tools=tuple(registry.select(self.tools)),
+            tool_choice=choice,
         )
 
 
@@ -147,9 +181,32 @@ class MessageOut(BaseModel):
         )
 
 
+class ToolCallTrace(BaseModel):
+    id: str
+    name: str
+    arguments: dict[str, Any]
+    is_error: bool
+    result: str = Field(description="What the model received (possibly truncated)")
+    duration_ms: int
+
+    @classmethod
+    def of(cls, e: ToolExecution) -> ToolCallTrace:
+        return cls(
+            id=e.call.id,
+            name=e.call.name,
+            arguments=e.call.arguments,
+            is_error=e.result.is_error,
+            result=e.result.content,
+            duration_ms=e.duration_ms,
+        )
+
+
 class ChatResponse(BaseModel):
     conversation_id: uuid.UUID
-    message: MessageOut = Field(description="The assistant's reply, as stored")
+    message: MessageOut = Field(description="The assistant's final reply, as stored")
+    tool_calls: list[ToolCallTrace] = Field(description="Tools run during this turn, in order")
+    model_calls: int
+    usage: UsageOut | None = Field(description="Tokens summed over all model calls of the turn")
     response_id: str | None
 
     @classmethod
@@ -157,6 +214,9 @@ class ChatResponse(BaseModel):
         return cls(
             conversation_id=result.conversation_id,
             message=MessageOut.of(result.message),
+            tool_calls=[ToolCallTrace.of(e) for e in result.executions],
+            model_calls=result.model_calls,
+            usage=UsageOut.of(result.usage),
             response_id=result.response_id,
         )
 
@@ -192,8 +252,26 @@ class ConversationOut(BaseModel):
 # --- SSE payloads ---------------------------------------------------------------------------
 
 
+class ToolCallEventOut(BaseModel):
+    """``event: tool_call``: the model asked to run a tool (it runs next)."""
+
+    id: str
+    name: str
+    arguments: dict[str, Any]
+
+
+class ToolResultEventOut(BaseModel):
+    """``event: tool_result``: a tool finished; this is what the model receives."""
+
+    tool_call_id: str
+    name: str
+    is_error: bool
+    content: str
+    duration_ms: int
+
+
 class ChatDoneEvent(BaseModel):
-    """``event: done``: the reply was stored."""
+    """``event: done``: the turn was stored."""
 
     conversation_id: uuid.UUID
     message_id: int
@@ -201,5 +279,13 @@ class ChatDoneEvent(BaseModel):
     provider: ProviderName | None
     model: str | None
     finish_reason: FinishReason | None
-    usage: UsageOut | None
+    model_calls: int
+    usage: UsageOut | None = Field(description="Summed over all model calls of the turn")
     response_id: str | None
+
+
+class ToolInfo(BaseModel):
+    name: str
+    description: str
+    parameters: dict[str, Any] = Field(description="JSON Schema of the arguments")
+    sensitive: bool

@@ -33,6 +33,8 @@ def fast_retry(max_attempts: int) -> RetryPolicy:
 
 
 class ProviderHarness(ABC):
+    server: Any  # the provider's fake, which records request ``bodies``
+
     name: ProviderName
 
     @abstractmethod
@@ -62,6 +64,11 @@ class ProviderHarness(ABC):
     @abstractmethod
     def last_request_tool_exchange(self) -> tuple[str, str, str]:
         """(tool call id sent back, tool name, tool result content) from the last request."""
+
+    def last_request_contains(self, text: str) -> bool:
+        """Whether ``text`` appears (JSON-escaped) anywhere in the last request body."""
+        body = json.dumps(self.server.bodies[-1], ensure_ascii=False)
+        return json.dumps(text, ensure_ascii=False)[1:-1] in body
 
     @abstractmethod
     def last_request_transcript(self) -> list[tuple[str, str]]:

@@ -13,6 +13,7 @@ from app.providers.registry import ProviderRegistry
 from app.repositories.conversations import ConversationRepository
 from app.services.chat import ChatService
 from app.services.generation import GenerationService
+from app.tools.registry import ToolRegistry
 
 
 def get_settings(request: Request) -> Settings:
@@ -56,3 +57,11 @@ def get_chat_service(request: Request, generation: GenerationServiceDep) -> Chat
 
 
 ChatServiceDep = Annotated[ChatService, Depends(get_chat_service)]
+
+
+def get_tool_registry(request: Request) -> ToolRegistry:
+    tools: ToolRegistry = request.app.state.tools
+    return tools
+
+
+ToolRegistryDep = Annotated[ToolRegistry, Depends(get_tool_registry)]
