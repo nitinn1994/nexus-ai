@@ -58,6 +58,10 @@ class ToolCallPart(_Frozen):
 
     ``raw_arguments`` is set (and ``arguments`` empty) when the model produced arguments that
     are not a JSON object, so the tool loop can report the problem back to the model.
+
+    ``provider_data`` holds opaque values a provider requires to be sent back unchanged with
+    this call on the next turn, keyed ``"<provider>.<name>"`` (e.g. Gemini thought signatures).
+    Other providers ignore it. It is plain JSON so it can be stored with the conversation.
     """
 
     type: Literal["tool_call"] = "tool_call"
@@ -65,6 +69,7 @@ class ToolCallPart(_Frozen):
     name: str
     arguments: dict[str, Any] = Field(default_factory=dict)
     raw_arguments: str | None = None
+    provider_data: dict[str, str] = Field(default_factory=dict)
 
     @classmethod
     def from_json(cls, call_id: str, name: str, raw: str) -> ToolCallPart:

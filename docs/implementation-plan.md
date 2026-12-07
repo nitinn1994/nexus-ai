@@ -135,3 +135,37 @@ created), fine-tuning, audio input beyond capability flags.
   adapters; the Bedrock package must not import the OpenAI SDK).
 - New dependency: `boto3` (botocore ships no type hints; mypy ignores its imports rather than
   adding `boto3-stubs`).
+
+### Phase 4: Google Vertex AI (2026-12-07)
+- Done: `app/providers/vertex/`:
+  - `google-genai` in Vertex mode: `generate_content`, `generate_content_stream`
+  - structured output (`response_mime_type` + `response_json_schema`)
+  - function declarations with `tool_config` modes (AUTO / ANY / NONE / allowed names) and
+    automatic function calling explicitly disabled
+  - embeddings via `embed_content` with `RETRIEVAL_DOCUMENT` / `RETRIEVAL_QUERY`
+  - error mapping for API, google-auth and httpx2 errors
+  - the registry entry
+  - `VertexHarness` in the contract suite
+  - 45 Vertex unit tests
+  - opt-in live tests, including a full tool round trip
+- Verified: 192 tests pass (39 contract across three providers). ruff and strict mypy are clean.
+- **Not verified:** real Vertex calls. No project or ADC was available. Also unverified:
+  - whether a given Gemini model accepts every feature
+  - batch limits for `gemini-embedding-*` models on Vertex (the adapter sends up to 32 texts
+    per request; the SDK routes Gemini embedding models to `batchEmbedContents`)
+
+  Run `NEXUS_LIVE_TESTS=1 uv run pytest -m live tests/live/test_vertex_live.py`.
+- Bug caught by tests and fixed: the SDK sends the streaming request lazily, so a rate limit on
+  opening a Vertex stream escaped the retry policy. The adapter now reads the first chunk
+  while opening. A new contract test, "stream opening is retried", now applies to every
+  provider.
+- Domain-model change: `ToolCallPart.provider_data` (opaque JSON round-trip values).
+  Gemini 3 thinking models reject tool-call history without the thought signature
+  (`MISSING_THOUGHT_SIGNATURE`), so it must be stored with the conversation and sent back.
+- Dependency note: `google-genai` 3.7 requires `tenacity<9.2`, so the project pin was relaxed
+  from `>=9.2.1` to `>=9.1,<10` (now 9.1.4). The backoff in `resilience.py` was rebuilt from
+  `wait_exponential` + `wait_random`, which behave the same on all 9.x versions. A unit test
+  covers its bounds.
+- New dependency: `google-genai` (pulls in `google-auth`; it uses the `httpx2` already present).
+- Tests: the fixture now also clears `GOOGLE_*` / `GEMINI_*` env vars, so a developer's
+  `GOOGLE_API_KEY` or ADC path cannot leak into tests.

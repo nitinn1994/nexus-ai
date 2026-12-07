@@ -19,8 +19,10 @@ from app.providers.bedrock import provider as bedrock
 from app.providers.capabilities import Capability, CapabilityResolver
 from app.providers.openai.provider import BASELINE_CAPABILITIES, OpenAIChatProvider
 from app.providers.resilience import RetryPolicy
+from app.providers.vertex import provider as vertex
 from tests.fakes import bedrock_server as br
 from tests.fakes import openai_server as oa
+from tests.fakes import vertex_server as vx
 
 
 def fast_retry(max_attempts: int) -> RetryPolicy:
@@ -201,4 +203,60 @@ class BedrockHarness(ProviderHarness):
         return use["toolUseId"], use["name"], result["content"][0]["text"]
 
 
-HARNESSES: list[type[ProviderHarness]] = [OpenAIHarness, BedrockHarness]
+class VertexHarness(ProviderHarness):
+    name = ProviderName.VERTEX
+
+    def __init__(self) -> None:
+        self.server = vx.FakeVertex()
+
+    def make(
+        self, *, remove: frozenset[Capability] = frozenset(), max_attempts: int = 1
+    ) -> BaseChatProvider:
+        resolver = CapabilityResolver(self.name, vertex.BASELINE_CAPABILITIES - remove, {})
+        return vertex.VertexChatProvider(
+            self.server.client(),
+            default_model="gemini-test",
+            capabilities=resolver,
+            retry=fast_retry(max_attempts),
+        )
+
+    @property
+    def request_count(self) -> int:
+        return len(self.server.requests)
+
+    def add_text(self, text: str, *, input_tokens: int, output_tokens: int) -> None:
+        self.server.add_json(
+            vx.response([{"text": text}], usage_=vx.usage(input_tokens, output_tokens))
+        )
+
+    def add_tool_call(self, call_id: str, name: str, args: dict[str, Any]) -> None:
+        self.server.add_json(vx.response([vx.function_call(name, args, call_id)]))
+
+    def add_stream_text(self, chunks: list[str]) -> None:
+        self.server.add_stream(vx.text_chunks(chunks))
+
+    def add_stream_tool_call(self, call_id: str, name: str, args: dict[str, Any]) -> None:
+        self.server.add_stream([vx.response([vx.function_call(name, args, call_id)])])
+
+    def add_structured(self, json_text: str) -> None:
+        self.server.add_json(vx.response([{"text": json_text}]))
+
+    def add_auth_error(self) -> None:
+        self.server.add_error(
+            403, "PERMISSION_DENIED", "Permission denied for sa@proj.iam.gserviceaccount.com"
+        )
+
+    def add_rate_limit(self) -> None:
+        self.server.add_error(429, "RESOURCE_EXHAUSTED", "Resource exhausted")
+
+    def last_request_tool_exchange(self) -> tuple[str, str, str]:
+        contents = self.server.bodies[-1]["contents"]
+        parts = [p for c in contents for p in c["parts"]]
+        call = next(p["functionCall"] for p in parts if "functionCall" in p)
+        result = next(p["functionResponse"] for p in parts if "functionResponse" in p)
+        assert result["id"] == call["id"]
+        assert result["name"] == call["name"]
+        return call["id"], call["name"], result["response"]["output"]
+
+
+HARNESSES: list[type[ProviderHarness]] = [OpenAIHarness, BedrockHarness, VertexHarness]

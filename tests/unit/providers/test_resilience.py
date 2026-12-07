@@ -91,3 +91,30 @@ async def test_translated_error_gets_provider_name() -> None:
         await run(boom, RetryPolicy(max_attempts=1, timeout_seconds=1))
     assert exc.value.provider == "p"
     assert isinstance(exc.value.__cause__, SdkBoom)
+
+
+def test_backoff_grows_with_jitter_and_respects_bounds() -> None:
+    from unittest.mock import Mock
+
+    from tenacity import RetryCallState
+
+    from app.core.exceptions import ProviderRateLimitError, ProviderUnavailableError
+    from app.providers.resilience import _make_wait
+
+    policy = RetryPolicy(max_attempts=10, initial_backoff=0.5, max_backoff=8.0)
+    wait = _make_wait(policy)
+
+    def state(attempt: int, exc: Exception) -> RetryCallState:
+        s = Mock(spec=RetryCallState)
+        s.attempt_number = attempt
+        s.outcome = Mock()
+        s.outcome.exception.return_value = exc
+        return s
+
+    unavailable = ProviderUnavailableError("down")
+    for attempt, base in [(1, 0.5), (2, 1.0), (3, 2.0)]:
+        delay = wait(state(attempt, unavailable))
+        assert base <= delay <= base + 0.5
+    assert wait(state(9, unavailable)) == 8.0  # capped
+    assert wait(state(1, ProviderRateLimitError("slow", retry_after=3))) == 3
+    assert wait(state(1, ProviderRateLimitError("slow", retry_after=60))) == 8.0

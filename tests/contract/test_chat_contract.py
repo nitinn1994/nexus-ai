@@ -184,3 +184,13 @@ async def test_rate_limit_gives_up_after_max_attempts(harness: ProviderHarness) 
     with pytest.raises(ProviderRateLimitError):
         await harness.make(max_attempts=2).generate(ask())
     assert harness.request_count == 2
+
+
+async def test_stream_open_is_retried_on_rate_limit(harness: ProviderHarness) -> None:
+    # Some SDKs send the request lazily on first iteration; adapters must still surface
+    # opening errors before any event is yielded, so the retry policy applies.
+    harness.add_rate_limit()
+    harness.add_stream_text(["ok"])
+    events = [e async for e in harness.make(max_attempts=2).stream(ask())]
+    assert isinstance(events[-1], StreamEnd)
+    assert harness.request_count == 2

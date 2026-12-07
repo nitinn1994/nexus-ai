@@ -1,6 +1,6 @@
 # NexusAI — Architecture
 
-Status: **Accepted.** Foundation, provider core, OpenAI and Bedrock adapters implemented (Phases 1–3). Last updated 2026-12-06.
+Status: **Accepted.** Foundation, provider core, OpenAI, Bedrock and Vertex AI adapters implemented (Phases 1–4). Last updated 2026-12-07.
 
 ## 1. Goal
 
@@ -60,7 +60,9 @@ mocked SDK tests check. Implemented in `app/providers/types.py`. A few details: 
 keeps `raw_arguments` when the model emits arguments that are not a JSON object, so the tool loop
 can report it back. A `ToolResultPart` carries the tool `name` because Vertex requires it. Stream
 errors are *raised* from the iterator, not yielded as events. Tool calls are streamed as a single
-complete `ToolCallEvent`, never as argument fragments.
+complete `ToolCallEvent`, never as argument fragments. `ToolCallPart.provider_data` carries opaque values a
+provider requires back on the next turn. Today that is only Gemini's thought signature
+(base64, key `vertex.thought_signature`). It is plain JSON so it is stored with the conversation.
 
 ## 4. Provider port
 
@@ -127,6 +129,20 @@ Notes:
 - **google-genai runs function calls automatically** when given Python callables. We pass only
   declarations and disable automatic calling, so the application executes every tool itself
   (ADR-0003).
+- **Vertex AI specifics:**
+  - The SDK sends the streaming request lazily, on the first iteration. The adapter reads the
+    first chunk while opening the stream, so connection, auth and rate-limit errors are retried
+    like on the other providers.
+  - Gemini may omit function-call ids. The adapter then makes up ids with a `vtx_` prefix and
+    never sends those back.
+  - Results for parallel tool calls are merged into one `user` turn, as Gemini requires, and
+    tool errors use the documented `error` key.
+  - Images are accepted as inline bytes or `gs://` URIs. An `http(s)` URL fails with
+    `capability_not_supported`.
+  - Thinking tokens are counted as output tokens, because they are billed as output.
+  - Thought parts are dropped from the reply text.
+  - ADC is loaded on the first request, so the app starts without Google credentials.
+  - The SDK's own retries stay off (`retry_options` unset).
 - **Azure is split in two** (ADR-0005). `AzureOpenAIProvider` handles inference through the
   OpenAI-compatible endpoint. `FoundryProjectService` handles project operations
   (`deployments`, `connections`, `indexes`, `agents`) through `AIProjectClient`. Inference never

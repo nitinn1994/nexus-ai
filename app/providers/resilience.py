@@ -15,7 +15,8 @@ from tenacity import (
     RetryCallState,
     retry_if_exception,
     stop_after_attempt,
-    wait_exponential_jitter,
+    wait_exponential,
+    wait_random,
 )
 
 from app.core.exceptions import (
@@ -44,9 +45,14 @@ def _is_retryable(exc: BaseException) -> bool:
 
 
 def _make_wait(policy: RetryPolicy) -> Callable[[RetryCallState], float]:
-    backoff = wait_exponential_jitter(
-        multiplier=policy.initial_backoff, jitter=policy.initial_backoff, max=policy.max_backoff
-    )
+    # Exponential backoff plus random jitter. Built from primitives that are stable across
+    # tenacity 9.x (google-genai 3.7 caps tenacity below 9.2, where wait_exponential_jitter's
+    # arguments changed).
+    exponential = wait_exponential(multiplier=policy.initial_backoff, max=policy.max_backoff)
+    jitter = wait_random(0, policy.initial_backoff)
+
+    def backoff(state: RetryCallState) -> float:
+        return min(exponential(state) + jitter(state), policy.max_backoff)
 
     def wait(state: RetryCallState) -> float:
         exc = state.outcome.exception() if state.outcome else None

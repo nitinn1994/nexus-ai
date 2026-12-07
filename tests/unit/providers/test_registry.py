@@ -41,12 +41,11 @@ def test_unknown_and_disabled_providers(make_settings: Callable[..., Settings]) 
 def test_unimplemented_provider_fails_at_startup(make_settings: Callable[..., Settings]) -> None:
     settings = make_settings(
         **OPENAI,
-        ENABLED_PROVIDERS="openai,vertex",
-        GOOGLE_CLOUD_PROJECT="p",
-        GOOGLE_CLOUD_LOCATION="l",
-        VERTEX_MODEL="g",
+        ENABLED_PROVIDERS="openai,azure",
+        AZURE_OPENAI_ENDPOINT="https://example.openai.azure.com",
+        AZURE_OPENAI_DEPLOYMENT="d",
     )
-    with pytest.raises(ConfigurationError, match="'vertex' is not implemented"):
+    with pytest.raises(ConfigurationError, match="'azure' is not implemented"):
         ProviderRegistry.from_settings(settings)
 
 

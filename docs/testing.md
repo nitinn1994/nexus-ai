@@ -21,6 +21,7 @@ NEXUS_LIVE_TESTS=1 uv run pytest -m live   # opt-in; also needs provider credent
 ## Mocking provider SDKs
 
 - **OpenAI / Azure OpenAI:** `tests/fakes/openai_server.py` is an in-process fake HTTP API injected via the SDK's `http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(...))`. It records requests, so tests assert on the exact JSON sent, and replays realistic Responses payloads including SSE streams. (`openai` 3.x uses `httpx2`, so `respx` does not apply.)
+- **Vertex AI:** `tests/fakes/vertex_server.py` injects `httpx2.MockTransport` through the SDK's public `HttpOptions(httpx_async_client=...)`, with a static OAuth token so ADC is never consulted. google-genai serializes requests (recorded as JSON) and parses canned responses, including `alt=sse` streams.
 - **Bedrock:** `tests/fakes/bedrock_server.py` registers a botocore `before-send` hook on a real `bedrock-runtime` client. Requests are serialized by botocore and recorded as JSON. Canned HTTP responses, including binary `vnd.amazon.eventstream` frames for ConverseStream and stream exception frames, are parsed by botocore itself. `Stubber` is not used because it cannot stub event streams. The test fixture disables the EC2 metadata probe and ignores `~/.aws`, so no test ever touches AWS.
 
 ## Contract suite
@@ -49,3 +50,19 @@ Phase 3 adds:
   - Titan and Cohere embeddings
   - registry wiring with Guardrails
 - Live (opt-in): `tests/live/test_bedrock_live.py`.
+
+Phase 4 adds:
+- Vertex adapter:
+  - wire format: system instruction, merged parallel tool results, `output` / `error` keys, inline and `gs://` images, generation config, function declarations, every tool-choice mode
+  - made-up function-call ids never sent back
+  - thought-signature round trip, including through JSON persistence
+  - finish reasons, malformed output, blocked prompts, empty candidates
+  - thought parts dropped, thinking tokens counted as output
+  - structured output schema, safety blocks, invalid JSON
+  - streaming: deltas, signed tool calls, blocked prompts, truncated streams, retry of stream opening
+  - API, google-auth and httpx2 errors
+  - embeddings: task types, token counts, batching, MaaS single-input models
+  - registry wiring: timeout in ms, SDK retries off
+- Contract: stream opening is retried on rate limits (all providers).
+- Resilience: backoff bounds, jitter, cap and `Retry-After`.
+- Live (opt-in): `tests/live/test_vertex_live.py`.

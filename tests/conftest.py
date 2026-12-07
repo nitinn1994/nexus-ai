@@ -12,7 +12,17 @@ from app.main import create_app
 
 # Env vars read by app settings. Cleared for every test so the developer's shell or
 # .env can never leak into results.
-_ENV_PREFIXES = ("OPENAI_", "AWS_", "GOOGLE_CLOUD_", "VERTEX_", "AZURE_", "AI_", "APP_", "LOG_")
+_ENV_PREFIXES = (
+    "OPENAI_",
+    "AWS_",
+    "GOOGLE_",  # incl. GOOGLE_API_KEY, GOOGLE_GENAI_*, GOOGLE_APPLICATION_CREDENTIALS
+    "GEMINI_",
+    "VERTEX_",
+    "AZURE_",
+    "AI_",
+    "APP_",
+    "LOG_",
+)
 _ENV_NAMES = {
     "MODEL_CAPABILITY_OVERRIDES",
     "PROVIDER_MAX_ATTEMPTS",
