@@ -1,6 +1,6 @@
 # NexusAI — Architecture
 
-Status: **Accepted.** Foundation, provider core, all four provider adapters, the generation API and conversations and tool calling implemented (Phases 1–8). Last updated 2026-12-07.
+Status: **Accepted.** Foundation, provider core, all four provider adapters, the generation API, conversations, tool calling and RAG implemented (Phases 1–9). Last updated 2026-12-08.
 
 ## 1. Goal
 
@@ -185,8 +185,10 @@ sends the full (trimmed) history on each turn. Server-side state such as OpenAI
 `previous_response_id` or `conversation` is **not** used. That keeps provider switching mid-
 conversation possible and the behavior consistent (ADR-0002).
 
-Tables (initial): `conversations`, `messages` (JSONB parts), `documents`, `document_chunks`
-(metadata only; vectors live in Qdrant), `usage_records`, `agent_runs`.
+Tables (initial plan): `conversations`, `messages` (JSONB parts), `documents`, `document_chunks`
+(metadata only; vectors live in Qdrant), `usage_records`, `agent_runs`. Phase 9 built
+`documents` only: chunk text and position are kept in the Qdrant payload, so a separate
+`document_chunks` table would only duplicate it (see §8).
 
 Implemented in Phase 7 (details and trade-offs in ADR-0002):
 
@@ -259,6 +261,53 @@ written in-house, ~40 lines) → embed (the configured **embedding** provider, w
 from the chat provider) → upsert into Qdrant (`AsyncQdrantClient`, one collection per
 embedding model + dimension) → query (`query_points`) → grounded prompt with numbered sources →
 answer + `sources[]` (document id, chunk id, score, snippet).
+
+Implemented in Phase 9 (ADR-0004):
+
+- **Code:** `app/rag/extraction.py` (txt/md/pdf, text layer only), `app/rag/chunking.py`,
+  `app/rag/prompt.py`, the `VectorStore` port (`app/rag/vector_store.py`) and its Qdrant
+  implementation (`app/integrations/qdrant.py`), `DocumentRepository` + `SqlDocumentRepository`
+  (migration `0003`), `RagService` (`app/services/rag.py`), routes `app/api/routes/documents.py`
+  and `app/api/routes/rag.py`.
+- **Endpoints:**
+
+  | Method and path | What it does |
+  |---|---|
+  | `POST /api/v1/documents/upload` | Multipart `file`: index it (201), or return the existing document if this file is already indexed with the current embedding model (200) |
+  | `GET /api/v1/documents` | Documents, newest first (`limit`, `offset`); `searchable` is false for documents indexed with another embedding model |
+  | `GET /api/v1/documents/{id}`, `DELETE /api/v1/documents/{id}` | One document; delete it and its chunks (204) |
+  | `POST /api/v1/rag/query` | Answer with numbered citations and `sources[]`; SSE with `stream: true` (`sources`, `delta`, `done`) |
+
+- **Storage:** PostgreSQL `documents` is the source of truth (file metadata, sha256, embedding
+  provider and model, collection). Qdrant holds the vectors and, in each point's payload, the
+  chunk text, chunk index, page and document id. Collections are named
+  `<prefix>_<provider>_<model slug>_<hash>_<dimension>`, created on first use with cosine
+  distance and a keyword index on `document_id`. Point ids derive from (document id, chunk
+  index), so a retried upsert overwrites.
+- **Consistency without a distributed transaction:** an upload writes the chunks first and the
+  document record last; if the record cannot be written, the chunks are deleted (best effort).
+  Search drops hits whose document has no record, so leftovers are never shown. Delete removes
+  the chunks first, then the record, so a failure is fixed by retrying. A unique constraint on
+  (sha256, embedding provider, embedding model) resolves concurrent identical uploads to one
+  document; the losers remove their chunks.
+- **Chunking:** recursive character splitter (paragraph, line, sentence, word, character) with
+  whole-piece overlap; PDF pages are chunked separately so each chunk has one page number.
+- **Answering:** the provider and model are validated (allowlist) before anything is embedded.
+  The question is embedded with `input_type="query"` (documents with `"document"`; this matters
+  for Cohere and Vertex). With no hit (or none above `RAG_MIN_SCORE`) the model is **not
+  called**: `grounded` is false and the answer is a fixed message. Document text goes into
+  `<source>` elements and the system prompt tells the model to treat it as data, which reduces
+  but cannot prevent prompt injection from uploaded files.
+- **Limits:** upload size, PDF pages and chunks per document (which bounds the embedding cost of
+  one upload). Indexing runs inside the request; there is no background queue.
+- **Availability:** without `QDRANT_URL`, `EMBEDDING_PROVIDER` or `DATABASE_URL` these endpoints
+  return 503 `feature_not_configured` naming what is missing. Qdrant outages return 503
+  `vector_store_unavailable`. The Qdrant client skips its startup version check, so the API
+  starts while Qdrant is down.
+- **Not built:** the native RAG extensions (Bedrock Knowledge Bases, Vertex RAG Engine, Azure AI
+  Search). They are optional in ADR-0004, each needs a pre-provisioned cloud resource and live
+  credentials to verify, and none is needed for the provider-independent pipeline. OCR for
+  scanned PDFs, Word/HTML files, and hybrid (keyword + vector) search are also not built.
 
 ## 9. Agent (LangGraph)
 

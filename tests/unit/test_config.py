@@ -109,3 +109,33 @@ def test_configuration_error_never_echoes_input_values(
         make_settings(AI_PROVIDER="azure", OPENAI_API_KEY="sk-leak-check")
     assert "sk-leak-check" not in str(exc.value)
     assert "input_value" not in str(exc.value)
+
+
+def test_rag_needs_qdrant_embeddings_and_database(make_settings: Callable[..., Settings]) -> None:
+    base = {"OPENAI_API_KEY": "k", "OPENAI_MODEL": "m"}
+    s = make_settings(**base)
+    assert s.rag_missing == ["QDRANT_URL", "EMBEDDING_PROVIDER", "DATABASE_URL"]
+    assert s.redacted()["rag"] is False
+    s = make_settings(
+        **base,
+        QDRANT_URL="http://localhost:6333",
+        EMBEDDING_PROVIDER="openai",
+        OPENAI_EMBEDDING_MODEL="e",
+        DATABASE_URL="postgresql://u@h/db",
+    )
+    assert s.rag_missing == [] and s.redacted()["rag"] is True
+
+
+@pytest.mark.parametrize(
+    ("env", "message"),
+    [
+        ({"RAG_CHUNK_SIZE": "500", "RAG_CHUNK_OVERLAP": "500"}, "RAG_CHUNK_OVERLAP"),
+        ({"RAG_COLLECTION_PREFIX": "Bad Name!"}, "rag_collection_prefix"),
+        ({"RAG_TOP_K": "0"}, "rag_top_k"),
+    ],
+)
+def test_invalid_rag_settings(
+    make_settings: Callable[..., Settings], env: dict[str, str], message: str
+) -> None:
+    with pytest.raises(ConfigurationError, match=message):
+        make_settings(OPENAI_API_KEY="k", OPENAI_MODEL="m", **env)

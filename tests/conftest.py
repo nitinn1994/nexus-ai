@@ -22,6 +22,7 @@ _ENV_PREFIXES = (
     "AI_",
     "APP_",
     "LOG_",
+    "RAG_",
 )
 _ENV_NAMES = {
     "MODEL_CAPABILITY_OVERRIDES",
@@ -39,6 +40,7 @@ _ENV_NAMES = {
     "TOOL_MAX_RESULT_CHARS",
     "QDRANT_URL",
     "QDRANT_API_KEY",
+    "QDRANT_TIMEOUT_SECONDS",
     "REDIS_URL",
 }
 

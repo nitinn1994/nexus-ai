@@ -39,7 +39,8 @@ async def database(database_url: str) -> AsyncIterator[Database]:
     async with db.engine.begin() as conn:
         await conn.execute(
             text(
-                "TRUNCATE conversations, messages, products, inventory, orders, order_items "
+                "TRUNCATE conversations, messages, products, inventory, orders, order_items, "
+                "documents "
                 "RESTART IDENTITY CASCADE"
             )
         )

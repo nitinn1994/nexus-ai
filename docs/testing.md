@@ -4,7 +4,7 @@
 |---|---|---|---|---|
 | Unit | `tests/unit` | none | nothing | yes |
 | Contract | `tests/contract` | none | nothing (SDKs mocked) | yes |
-| Integration | `tests/integration` | `integration` | PostgreSQL via `NEXUS_TEST_DATABASE_URL` (e.g. `docker compose up postgres`) | yes (service container) |
+| Integration | `tests/integration` | `integration` | PostgreSQL via `NEXUS_TEST_DATABASE_URL`; the Qdrant server suite also needs `NEXUS_TEST_QDRANT_URL` (e.g. `docker compose up postgres qdrant`) | yes (service containers) |
 | Live | `tests/live` | `live` | real cloud credentials, **may cost money** | never by default |
 
 ```bash
@@ -12,7 +12,9 @@ uv run pytest                              # everything not skipped
 uv run pytest -m "not integration and not live"
 # Integration: point at a DISPOSABLE database (the schema is dropped and re-created)
 docker compose up -d postgres
-NEXUS_TEST_DATABASE_URL=postgresql://nexus:nexus@127.0.0.1:5432/nexus uv run pytest -m integration
+docker compose up -d qdrant   # optional: the Qdrant server suite; each test uses its own collection
+NEXUS_TEST_DATABASE_URL=postgresql://nexus:nexus@127.0.0.1:5432/nexus \
+  NEXUS_TEST_QDRANT_URL=http://127.0.0.1:6333 uv run pytest -m integration
 NEXUS_LIVE_TESTS=1 uv run pytest -m live   # opt-in; also needs provider credentials
 ```
 
@@ -131,3 +133,23 @@ Phase 8 adds:
 - Bedrock: tool history as text when no tools are declared.
 - Live (opt-in): `test_tool_loop_then_follow_up_without_tools` for each provider.
 - The in-memory conversation fake now round-trips messages through JSON, like the JSONB column.
+
+Phase 9 adds:
+- Chunking, extraction (text cleanup, UTF-8, PDF pages, page limit, no text layer, broken and
+  password-protected PDFs, owner-password-only PDFs), content-type detection, the grounded prompt
+  (escaping) and collection naming (`tests/unit/rag`). PDFs are built by `tests/pdf.py`.
+- Vector store contract (`tests/repository/vector_contract.py`) on `QdrantVectorStore` with
+  qdrant-client's in-process local mode, and on a real Qdrant server when
+  `NEXUS_TEST_QDRANT_URL` is set. Error translation: connection refused, 5xx and 401/403 become
+  503; concurrent collection creation.
+- Document repository contract (`tests/repository/documents_contract.py`) on the in-memory fake
+  and PostgreSQL.
+- Documents and RAG routes (`tests/unit/api/test_rag_routes.py`) with deterministic hashed
+  bag-of-words embeddings (`tests/fakes/fake_embeddings.py`): upload, duplicates, limits, every
+  upload error, outages (nothing stored; chunks removed when the record fails), list/get/delete,
+  embedding-model change, answers with sources, no-source answers without a model call,
+  document filter, score cut-off, orphan chunks ignored, streaming, model allowlist checked
+  before embedding, configuration 503.
+- PostgreSQL: RAG end to end and concurrent identical uploads.
+- Live (opt-in): `tests/live/test_rag_live.py` with the configured embedding and chat providers.
+

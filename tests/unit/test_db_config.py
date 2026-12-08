@@ -57,4 +57,4 @@ def test_migration_scripts_have_a_single_head() -> None:
     from alembic.script import ScriptDirectory
 
     heads = ScriptDirectory.from_config(migrate.alembic_config()).get_heads()
-    assert heads == ["0002"]
+    assert heads == ["0003"]

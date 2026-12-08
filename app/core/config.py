@@ -158,8 +158,21 @@ class Settings(_EnvSettings):
     tool_max_iterations: int = Field(default=5, ge=1, le=20)
     tool_timeout_seconds: float = Field(default=10.0, gt=0, le=120)
     tool_max_result_chars: int = Field(default=20_000, ge=500, le=500_000)
+
+    # RAG (needs QDRANT_URL, EMBEDDING_PROVIDER and DATABASE_URL).
     qdrant_url: str | None = None
     qdrant_api_key: SecretStr | None = None
+    qdrant_timeout_seconds: int = Field(default=10, ge=1, le=300)
+    # Collections are named <prefix>_<provider>_<model>_<dimension> (one per embedding model).
+    rag_collection_prefix: str = Field(default="nexus_chunks", pattern=r"^[a-z0-9_-]{1,40}$")
+    rag_chunk_size: int = Field(default=1200, ge=200, le=8000)  # characters
+    rag_chunk_overlap: int = Field(default=200, ge=0, le=2000)
+    rag_top_k: int = Field(default=5, ge=1, le=50)
+    rag_min_score: float | None = Field(default=None, ge=-1, le=1)  # cosine similarity
+    rag_max_upload_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=200 * 1024 * 1024)
+    rag_max_pdf_pages: int = Field(default=500, ge=1, le=10_000)
+    rag_max_chunks_per_document: int = Field(default=2000, ge=1, le=100_000)
+
     redis_url: SecretStr | None = None
 
     openai: OpenAISettings = Field(default_factory=OpenAISettings)
@@ -208,6 +221,22 @@ class Settings(_EnvSettings):
             return s.model
         return s.openai_deployment
 
+    @property
+    def rag_missing(self) -> list[str]:
+        """Settings RAG needs that are not set (empty when RAG is available)."""
+        required = {
+            "QDRANT_URL": self.qdrant_url,
+            "EMBEDDING_PROVIDER": self.embedding_provider,
+            "DATABASE_URL": self.database_url,
+        }
+        return [name for name, value in required.items() if value is None]
+
+    @model_validator(mode="after")
+    def _validate_rag(self) -> Settings:
+        if self.rag_chunk_overlap >= self.rag_chunk_size:
+            raise ValueError("RAG_CHUNK_OVERLAP must be smaller than RAG_CHUNK_SIZE")
+        return self
+
     @model_validator(mode="after")
     def _validate_active_providers(self) -> Settings:
         problems: list[str] = []
@@ -235,6 +264,7 @@ class Settings(_EnvSettings):
             "chat_providers": [p.value for p in self.chat_providers],
             "embedding_provider": getattr(self.embedding_provider, "value", None),
             "database": self.database_url is not None,
+            "rag": not self.rag_missing,
         }
 
 

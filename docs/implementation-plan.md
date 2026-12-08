@@ -1,6 +1,6 @@
 # NexusAI — Implementation Plan
 
-Status: **Approved; Phases 1–8 complete.** Last updated 2026-12-07.
+Status: **Approved; Phases 1–9 complete.** Last updated 2026-12-08.
 
 ## 1. Repository assessment
 
@@ -56,7 +56,7 @@ one commit, and **a stop for your approval**.
 | 6 | **Generation API** | `/ai/generate`, `/ai/stream` (SSE), `/ai/structured`, `/providers`, `/providers/capabilities`; per-request provider/model override (whitelisted) | API tests via `httpx.AsyncClient` + fake provider; capability contract tests run against **all four** adapters |
 | 7 ✅ | **Conversations** | Postgres models + Alembic, repositories, `/chat`, `/chat/{id}/messages` (JSON + SSE), history trimming | Repository tests on a real Postgres (docker) marked `integration` |
 | 8 ✅ | **Tool calling** | `ToolRegistry`, `ToolLoop`, 4 sample tools on a seeded catalog, chat integration | Loop tests: valid args, invalid args fed back, iteration cap, tool timeout |
-| 9 | **RAG** | Upload, extraction, chunking, embeddings, Qdrant store, `/documents/upload`, `/rag/query` with sources; optional native-RAG extensions behind flags | Chunker unit tests; Qdrant integration test; grounded answer includes sources |
+| 9 ✅ | **RAG** | Upload, extraction, chunking, embeddings, Qdrant store, `/documents/upload`, `/rag/query` with sources; optional native-RAG extensions behind flags | Chunker unit tests; Qdrant integration test; grounded answer includes sources |
 | 10 | **Agent** | LangGraph inventory assistant with `interrupt()` approval, Postgres checkpointer, `/agent/runs` endpoints | Graph tests with fake provider: approve path, reject path, resume after restart |
 | 11 | **Production hardening** | Usage + cost tracking, Langfuse tracing, Redis rate limit, API-key auth, upload limits, `docs/api-reference.md`, `docs/testing.md`, provider setup guides | Full test suite green; `docker compose up` smoke test |
 
@@ -69,6 +69,7 @@ Phases 3–5 depend only on phase 2 and could run in any order. I'd keep the ord
   SDK mocked. It checks normalization, streaming event order, tool-call round trip, structured
   output, unsupported-capability errors, and auth/rate-limit error mapping.
 - `tests/integration`: need `docker compose` services (Postgres, Qdrant). Marked `integration`.
+  Unit tests use qdrant-client's in-process local mode instead of a Qdrant server.
 - `tests/live`: real cloud calls, marked `live`, skipped unless `NEXUS_LIVE_TESTS=1` **and** that
   provider's credentials are present. They cost money. Never run in CI by default.
 
@@ -292,3 +293,43 @@ created), fine-tuning, audio input beyond capability flags.
   provider accepting tool history in a request without tool declarations. The opt-in live test
   `test_tool_loop_then_follow_up_without_tools` checks both on each provider.
 - No new dependencies.
+
+### Phase 9: RAG (2026-12-08)
+- Done:
+  - Extraction (txt, md, pdf text layer via `pypdf`), recursive chunker with overlap and page
+    numbers, grounded prompt with numbered `<source>` elements
+  - `VectorStore` port and `QdrantVectorStore` (`AsyncQdrantClient`): one collection per
+    embedding model and dimension, deterministic point ids, document filter, score cut-off,
+    errors translated to 503 `vector_store_unavailable`
+  - PostgreSQL `documents` table (migration `0003`) and `DocumentRepository`, with duplicate
+    detection per (file hash, embedding model)
+  - `RagService`: ingest, list, get, delete, retrieve, answer and stream
+  - `POST /api/v1/documents/upload`, `GET /api/v1/documents`, `GET`/`DELETE
+    /api/v1/documents/{id}`, `POST /api/v1/rag/query` (JSON or SSE: `sources`, `delta`, `done`)
+  - New settings: `QDRANT_TIMEOUT_SECONDS`, `RAG_*` (see `.env.example`); CI `integration` job
+    gains a Qdrant service container
+- Changed from plan:
+  - No `document_chunks` table: chunk text lives in the Qdrant payload (ADR-0004 notes).
+  - The native RAG extensions (Bedrock Knowledge Bases, Vertex RAG Engine, Azure AI Search) are
+    **not built**. They were optional and each needs a provisioned cloud resource to verify.
+- Verified:
+  - 488 tests pass without a database or Qdrant server. RAG unit and API tests run the real
+    `QdrantVectorStore` against qdrant-client's in-process local mode.
+  - 32 PostgreSQL integration tests pass on PostgreSQL 16.2 (scratch server as before),
+    including the document repository contract, RAG end to end, and 4 concurrent identical
+    uploads resolving to one document (a mutation check confirmed the test exercises the
+    race path).
+  - Smoke test on a real uvicorn process: migrated PostgreSQL, the real OpenAI adapter against a
+    local stand-in for the Responses and Embeddings API, multipart uploads of a Markdown file and
+    a PDF, duplicate (200), unsupported type (415), list, JSON and SSE queries with sources and
+    page numbers, the exact prompt sent upstream, delete, and a database outage (503) and
+    recovery. Qdrant ran in local mode inside the app process for this test.
+  - ruff and strict mypy are clean.
+- Not verified:
+  - A real Qdrant server: the contract suite `tests/integration/test_qdrant_server.py` is
+    written but was skipped (no Docker here, and downloading a Qdrant binary was not done). CI
+    runs it against `qdrant/qdrant:v1.20.3`.
+  - Real embedding and chat models (opt-in live test `tests/live/test_rag_live.py`).
+  - `docker compose up` and the image build.
+- New dependencies: `qdrant-client`, `pypdf`, `python-multipart` (all in the original plan).
+

@@ -2,7 +2,7 @@
 
 A multi-cloud generative AI backend (FastAPI). It runs the same chat, structured output, tool calling, RAG and agent features on **OpenAI, Amazon Bedrock, Google Vertex AI and Azure AI**, with the provider chosen by configuration.
 
-**Status:** Phases 1–7 complete: foundation, provider core, adapters for OpenAI, Amazon Bedrock, Google Vertex AI and Azure, the generation API (`/api/v1/ai/*`, `/api/v1/providers*`) conversations stored in PostgreSQL (`/api/v1/chat`) and tool calling in chat (`/api/v1/tools`). RAG comes next. See the [implementation plan](docs/implementation-plan.md).
+**Status:** Phases 1–9 complete: foundation, provider core, adapters for OpenAI, Amazon Bedrock, Google Vertex AI and Azure, the generation API (`/api/v1/ai/*`, `/api/v1/providers*`), conversations stored in PostgreSQL (`/api/v1/chat`), tool calling in chat (`/api/v1/tools`) and RAG on Qdrant (`/api/v1/documents`, `/api/v1/rag/query`). The LangGraph agent comes next. See the [implementation plan](docs/implementation-plan.md).
 
 ## Quick start (local)
 
@@ -15,10 +15,10 @@ uv run uvicorn app.main:create_app --factory --reload
 curl localhost:8000/health
 ```
 
-Conversations need PostgreSQL. Start it and apply the schema once (and after each upgrade):
+Conversations and RAG need PostgreSQL (RAG also needs Qdrant). Start them and apply the schema once (and after each upgrade):
 
 ```bash
-docker compose up -d postgres
+docker compose up -d postgres qdrant
 uv run python -m app.db.migrate
 uv run python -m app.db.seed      # fictional demo catalog for the sample tools
 ```
@@ -76,6 +76,24 @@ curl -s localhost:8000/api/v1/chat/<conversation_id>          # history (paged)
 curl -s -X DELETE localhost:8000/api/v1/chat/<conversation_id>
 ```
 
+RAG (needs Qdrant, PostgreSQL and `EMBEDDING_PROVIDER`; `docker compose up -d postgres qdrant`):
+
+```bash
+# Index a .txt, .md or .pdf file (201; 200 if the same file is already indexed)
+curl -s localhost:8000/api/v1/documents/upload -F 'file=@handbook.pdf'
+
+# Ask; the answer cites sources as [1], [2] and the response lists them
+curl -s localhost:8000/api/v1/rag/query -H 'content-type: application/json' \
+  -d '{"question": "When must rented kayaks be returned?"}'
+
+# Streaming: `sources` first, then `delta` ... `done`
+curl -sN localhost:8000/api/v1/rag/query -H 'content-type: application/json' \
+  -d '{"question": "When must rented kayaks be returned?", "stream": true}'
+
+curl -s localhost:8000/api/v1/documents                       # list (newest first)
+curl -s -X DELETE localhost:8000/api/v1/documents/<document_id>
+```
+
 Errors always use one shape: `{"error": {"code", "message", "request_id", "provider?", "details?"}}`.
 A feature the provider or model can't do returns **422 `capability_not_supported`** before any
 provider call. Upstream failures are 429 / 502 / 503 / 504, and rate limits include `Retry-After`
@@ -95,6 +113,9 @@ All configuration comes from environment variables (or `.env`). Only the provide
 | `DATABASE_URL` | PostgreSQL (`postgresql+psycopg://...`); enables `/api/v1/chat` |
 | `CHAT_HISTORY_MAX_MESSAGES`, `CHAT_HISTORY_MAX_CHARS` | History budget per turn (defaults 50 messages, 100,000 characters) |
 | `TOOL_MAX_ITERATIONS`, `TOOL_TIMEOUT_SECONDS`, `TOOL_MAX_RESULT_CHARS` | Tool loop limits (defaults 5 model calls per turn, 10 s per tool, 20,000 characters per result) |
+| `QDRANT_URL`, `QDRANT_API_KEY` | Qdrant; with `EMBEDDING_PROVIDER` and `DATABASE_URL` enables `/api/v1/documents` and `/api/v1/rag` |
+| `RAG_CHUNK_SIZE`, `RAG_CHUNK_OVERLAP`, `RAG_TOP_K`, `RAG_MIN_SCORE` | Chunking (defaults 1200 / 200 characters) and retrieval (5 chunks; no score cut-off) |
+| `RAG_MAX_UPLOAD_BYTES`, `RAG_MAX_PDF_PAGES`, `RAG_MAX_CHUNKS_PER_DOCUMENT` | Upload limits (defaults 10 MiB, 500 pages, 2000 chunks) |
 
 Per-provider variables and how authentication works:
 

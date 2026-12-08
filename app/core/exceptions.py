@@ -73,6 +73,28 @@ class DatabaseUnavailableError(AppError):
     code = "database_unavailable"
 
 
+class VectorStoreUnavailableError(AppError):
+    status_code = 503
+    code = "vector_store_unavailable"
+
+
+class PayloadTooLargeError(AppError):
+    status_code = 413
+    code = "payload_too_large"
+
+
+class UnsupportedMediaTypeError(AppError):
+    status_code = 415
+    code = "unsupported_media_type"
+
+
+class DocumentUnreadableError(AppError):
+    """An uploaded document could not be read (corrupt, encrypted, or without text)."""
+
+    status_code = 422
+    code = "document_unreadable"
+
+
 # --- Provider errors (raised only by provider adapters) -------------------------------------
 
 

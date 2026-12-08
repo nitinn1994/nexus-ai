@@ -21,6 +21,9 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.1.10",
     "psycopg[binary]>=3.3.9",
     "alembic>=1.20.1",
+    "qdrant-client>=1.20.0",
+    "pypdf>=7.3.0",
+    "python-multipart>=0.0.34",
 ]
 
 [dependency-groups]
@@ -44,6 +47,10 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "-ra --strict-markers"
+filterwarnings = [
+    # qdrant-client local mode (used in tests instead of a server) ignores payload indexes.
+    "ignore:Payload indexes have no effect in the local Qdrant:UserWarning",
+]
 markers = [
     "integration: needs local services from docker compose (Postgres, Qdrant, Redis)",
     "live: calls real cloud AI APIs and may incur cost; runs only with NEXUS_LIVE_TESTS=1",

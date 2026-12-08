@@ -10,9 +10,12 @@ from app.core.config import Settings
 from app.core.exceptions import FeatureNotConfiguredError
 from app.providers.azure.foundry import FoundryProjectService
 from app.providers.registry import ProviderRegistry
+from app.rag.vector_store import VectorStore
 from app.repositories.conversations import ConversationRepository
+from app.repositories.documents import DocumentRepository
 from app.services.chat import ChatService
 from app.services.generation import GenerationService
+from app.services.rag import RagService
 from app.tools.registry import ToolRegistry
 
 
@@ -65,3 +68,20 @@ def get_tool_registry(request: Request) -> ToolRegistry:
 
 
 ToolRegistryDep = Annotated[ToolRegistry, Depends(get_tool_registry)]
+
+
+def get_rag_service(
+    request: Request, registry: RegistryDep, generation: GenerationServiceDep
+) -> RagService:
+    settings: Settings = request.app.state.settings
+    documents: DocumentRepository | None = request.app.state.documents
+    vectors: VectorStore | None = request.app.state.vectors
+    if documents is None or vectors is None or settings.embedding_provider is None:
+        raise FeatureNotConfiguredError(
+            "Documents and RAG are not available: set "
+            + ", ".join(settings.rag_missing or ["DATABASE_URL", "QDRANT_URL"]),
+        )
+    return RagService(generation, registry.embedding(), documents, vectors, settings)
+
+
+RagServiceDep = Annotated[RagService, Depends(get_rag_service)]

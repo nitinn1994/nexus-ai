@@ -133,3 +133,32 @@ class OrderItemRow(Base):
     sku: Mapped[str] = mapped_column(ForeignKey("products.sku"), primary_key=True)
     quantity: Mapped[int] = mapped_column(Integer)
     unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+
+
+class DocumentRow(Base):
+    """An uploaded document indexed for RAG (ADR-0004).
+
+    The chunks and their vectors live in the Qdrant collection named here. A document exists in
+    this table only once its chunks are stored, so search hits are checked against it.
+    """
+
+    __tablename__ = "documents"
+    __table_args__ = (
+        # The same file is indexed once per embedding model; re-uploads return the existing one.
+        UniqueConstraint("sha256", "embedding_provider", "embedding_model"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    sha256: Mapped[str] = mapped_column(String(64))
+    page_count: Mapped[int | None] = mapped_column(Integer)
+    char_count: Mapped[int] = mapped_column(Integer)
+    chunk_count: Mapped[int] = mapped_column(Integer)
+    embedding_provider: Mapped[str] = mapped_column(String(32))
+    embedding_model: Mapped[str] = mapped_column(String(256))
+    collection: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
